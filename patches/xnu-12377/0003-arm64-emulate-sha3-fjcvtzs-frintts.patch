@@ -292,7 +292,7 @@ index 93be76d..1b1534b 100644
 +	}
 +
 +	bool is_scalar = (insn & 0xffbe7c00u) == 0x1e284000u;
-+	bool is_vec = (insn & 0x9f3fec00u) == 0x0e21e800u && (insn & 0x40400000u) != 0x00400000u;
++	bool is_vec = (insn & 0x9fbfec00u) == 0x0e21e800u && (insn & 0x40400000u) != 0x00400000u;
 +	if (!is_scalar && !is_vec) {
 +		return false;
 +	}
@@ -354,7 +354,7 @@ index 93be76d..1b1534b 100644
 +	if ((instr & 0xfffffc00u) == 0x1e7e0000u && arm64_emulate_fjcvtzs(state, instr)) {
 +		return;
 +	}
-+	if ((((instr & 0xffbe7c00u) == 0x1e284000u) || ((instr & 0x9f3fec00u) == 0x0e21e800u)) &&
++	if ((((instr & 0xffbe7c00u) == 0x1e284000u) || ((instr & 0x9fbfec00u) == 0x0e21e800u)) &&
 +	    arm64_emulate_frintts(state, instr)) {
 +		return;
 +	}
