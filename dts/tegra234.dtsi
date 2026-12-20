@@ -13,28 +13,28 @@
 		timebase-frequency = <31250000>;
 
 		// Cluster 0 (Aff2 = 0): Cortex-A78AE r0p1 (MIDR_EL1 = 0x410fd421)
-		cpu0: cpu@000000 {
+		cpu0: cpu@0 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x000000>;
 			unixnu,cluster-type = "P";
 		};
 
-		cpu1: cpu@000100 {
+		cpu1: cpu@100 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x000100>;
 			unixnu,cluster-type = "P";
 		};
 
-		cpu2: cpu@000200 {
+		cpu2: cpu@200 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x000200>;
 			unixnu,cluster-type = "P";
 		};
 
-		cpu3: cpu@000300 {
+		cpu3: cpu@300 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x000300>;
@@ -42,28 +42,28 @@
 		};
 
 		// Cluster 1 (Aff2 = 1): Cortex-A78AE r0p1
-		cpu4: cpu@010000 {
+		cpu4: cpu@10000 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x010000>;
 			unixnu,cluster-type = "P";
 		};
 
-		cpu5: cpu@010100 {
+		cpu5: cpu@10100 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x010100>;
 			unixnu,cluster-type = "P";
 		};
 
-		cpu6: cpu@010200 {
+		cpu6: cpu@10200 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x010200>;
 			unixnu,cluster-type = "P";
 		};
 
-		cpu7: cpu@010300 {
+		cpu7: cpu@10300 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x010300>;
@@ -71,28 +71,28 @@
 		};
 
 		// Cluster 2 (Aff2 = 2): Cortex-A78AE r0p1
-		cpu8: cpu@020000 {
+		cpu8: cpu@20000 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x020000>;
 			unixnu,cluster-type = "P";
 		};
 
-		cpu9: cpu@020100 {
+		cpu9: cpu@20100 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x020100>;
 			unixnu,cluster-type = "P";
 		};
 
-		cpu10: cpu@020200 {
+		cpu10: cpu@20200 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x020200>;
 			unixnu,cluster-type = "P";
 		};
 
-		cpu11: cpu@020300 {
+		cpu11: cpu@20300 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a78ae";
 			reg = <0x020300>;
