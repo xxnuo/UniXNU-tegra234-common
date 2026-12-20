@@ -135,7 +135,7 @@
 			status = "okay";
 		};
 
-		// Non-ISO SMMU-500 covering PCIe C7 NVMe (stream 0x13).
+		// Non-ISO SMMU-500 covering PCIe C4 NVMe (pcie@14160000, stream 0x13).
 		smmu_niso0: iommu@12000000 {
 			unixnu,adt-name = "smmu-niso0";
 			compatible = "nvidia,tegra234-smmu", "nvidia,smmu-500";
