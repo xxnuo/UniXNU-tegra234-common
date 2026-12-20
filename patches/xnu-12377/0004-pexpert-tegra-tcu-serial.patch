@@ -24,7 +24,7 @@ index 032d9e0..7bb8f17 100644
 +#define TEGRA_TCU_MBOX_FULL             (1U << 31)
 +#define TEGRA_TCU_MBOX_NUM_BYTES_SHIFT  24
 +#define TEGRA_TCU_MBOX_NUM_BYTES_MASK   0x3U
-+#define TEGRA_TCU_TX_POLL_LIMIT         100000U
++#define TEGRA_TCU_TX_POLL_LIMIT         2000000U
 +
 +static volatile uint32_t *tegra_tcu_tx = NULL;
 +static volatile uint32_t *tegra_tcu_rx = NULL;

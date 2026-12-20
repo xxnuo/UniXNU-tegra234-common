@@ -16,13 +16,29 @@ diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.c
 index 76555f6..d5af8eb 100644
 --- a/iokit/Kernel/IOPlatformExpert.cpp
 +++ b/iokit/Kernel/IOPlatformExpert.cpp
-@@ -363,6 +363,19 @@ IOPlatformExpert::haltRestart(unsigned int type)
+@@ -363,6 +363,35 @@ IOPlatformExpert::haltRestart(unsigned int type)
  	if (PE_halt_restart) {
  		return (*PE_halt_restart)(type);
  	} else {
 +#if defined(__arm64__)
 +		if (type == kPERestartCPU || type == kPEPanicRestartCPU ||
 +		    type == kPEPanicRestartCPUNoCallouts) {
++			/* Let the SPE TCU ring buffer drain at 115200 baud before resetting. */
++			uint64_t freq = 0;
++			__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
++			if (freq != 0 && freq <= 1000000000ULL) {
++				uint64_t start = 0;
++				uint64_t now = 0;
++				uint64_t ticks = freq * 3ULL;
++				__asm__ volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(start));
++				do {
++					__asm__ volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(now));
++				} while ((uint64_t)(now - start) < ticks);
++			} else {
++				for (volatile uint64_t i = 0; i < 300000000ULL; i++) {
++					__asm__ volatile("" ::: "memory");
++				}
++			}
 +			register uint64_t x0 __asm__("x0") = 0x84000009ULL;
 +			register uint64_t x1 __asm__("x1") = 0;
 +			register uint64_t x2 __asm__("x2") = 0;
@@ -40,7 +56,7 @@ diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
 index 48f9405..fd6f99a 100644
 --- a/osfmk/kern/debug.c
 +++ b/osfmk/kern/debug.c
-@@ -1387,14 +1387,44 @@ panic_stackshot_release_lock(void)
+@@ -1387,14 +1387,60 @@ panic_stackshot_release_lock(void)
  	DebuggerUnlock();
  }
  
@@ -48,6 +64,22 @@ index 48f9405..fd6f99a 100644
 +static void __attribute__((noreturn))
 +tegra234_psci_system_reset(void)
 +{
++	/* Let the SPE TCU ring buffer drain at 115200 baud before resetting. */
++	uint64_t freq = 0;
++	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
++	if (freq != 0 && freq <= 1000000000ULL) {
++		uint64_t start = 0;
++		uint64_t now = 0;
++		uint64_t ticks = freq * 3ULL;
++		__asm__ volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(start));
++		do {
++			__asm__ volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(now));
++		} while ((uint64_t)(now - start) < ticks);
++	} else {
++		for (volatile uint64_t i = 0; i < 300000000ULL; i++) {
++			__asm__ volatile("" ::: "memory");
++		}
++	}
 +	register uint64_t x0 __asm__("x0") = 0x84000009ULL;
 +	register uint64_t x1 __asm__("x1") = 0;
 +	register uint64_t x2 __asm__("x2") = 0;
