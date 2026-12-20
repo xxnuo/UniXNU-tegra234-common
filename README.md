@@ -16,9 +16,12 @@ Shared UniXNU format-2 SoC support for NVIDIA Tegra234 (`p3701-0005` / Cortex-A7
 2. `0002-arm64-commpage-pauth-any-algo.patch`: reports `FEAT_PAuth`/`PAuth2`/`FPAC`/`FPACCOMBINE` and `kHasArmv8GPI` from the highest of `API`/`APA`/`APA3` and `GPI`/`GPA`/`GPA3`.
 3. `0003-arm64-emulate-sha3-fjcvtzs-frintts.patch`: scalar EL0 emulation in `handle_uncategorized()` for `EOR3`/`BCAX`/`RAX1`/`XAR`, `FJCVTZS`, and `FRINT32/64{Z,X}` directly over `thread->machine.uNeon->ns_64` (spilled/restored by XNU `SPILL_REGISTERS` / `exception_return`).
 4. `0004-pexpert-tegra-tcu-serial.patch`: `tegra-tcu=1` polling `pe_serial` backend mapping `0x0c168000` (TX) and `0x03c10000` (RX) via `ml_io_map()`.
+5. `0005-arm64-max-cpu-clusters-4.patch`: raises `MAX_CPU_CLUSTERS` from `2` to `4` in `board_config.h` (post `arm64-aff2-mpidr-and-16cpus.patch`) to cover Tegra234's 3 DSU clusters (`Aff2=0..2`).
+6. `0006-arm64-psci-panic-reset.patch`: PSCI `SYSTEM_RESET` (`0x84000009` via `smc #0`) fallback in `kdp_machine_reboot_type()` and `IOPlatformExpert::haltRestart()` when `PE_halt_restart == NULL` (or returns on reset). Unattended `orin-autoreset=<seconds>` timer is owned by `TegraSourceStorage`.
+7. `0007-iokit-tegra-source-storage-personality.patch`: adds `TegraSourceStorage` `IOPlatformExpertDevice` personality gated on `XNU_TEGRA_NVME_STORAGE=1`.
 
-## Notes / Parameterized Items
+## Notes / Hardware Telemetry
 
-- `ID_AA64MMFR0_EL1` (`TGran16`/`PARange`) and `ID_AA64ISAR0/1/2_EL1` live values from Phase 1 hardware probe (`orin-hw`) should be cross-checked before enabling 16 KiB CPU pages; default remains 4 KiB (`CONFIG_XNU_ARM64_16K_PAGES=n`).
-- `arm64-aff2-mpidr-and-16cpus.patch` (in `UniXNU/patches/xnu-12377/`) sets `MAX_CPUS = 16` and `MAX_CPU_CLUSTERS = 2`; Tegra234 has 3 physical DSU clusters (`Aff2=0..2`), so bump `MAX_CPU_CLUSTERS` to `3` during Phase 2 SMP bring-up if `ml_get_cluster_number()` exposes 3 clusters.
+- Live Phase 1 telemetry confirmed `ID_AA64MMFR0_EL1 = 0x101125` (`PARange = 5`, `TGran4 = 0`, `TGran16 = 1`), so `configs/tegra234.config` enables native 16 KiB CPU pages (`CONFIG_XNU_ARM64_16K_PAGES=y`).
+- Live `ID_AA64ISAR1_EL1 = 0x1200031` (`APA=3, GPA=1, API=0, GPI=0, JSCVT=0, FRINTTS=0`), `ID_AA64ISAR2_EL1 = 0x0`.
 - Patches are authored against `xnu-12377.121.6` (`ac9718fb1af618d5ce8678d0dc6e8a58f252216f`) after `arch:patches/xnu/series` and require remote dry-run validation on the Mac build host before first kernel build.

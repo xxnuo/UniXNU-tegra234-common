@@ -3,3 +3,6 @@
 0002-arm64-commpage-pauth-any-algo.patch
 0003-arm64-emulate-sha3-fjcvtzs-frintts.patch
 0004-pexpert-tegra-tcu-serial.patch
+0005-arm64-max-cpu-clusters-4.patch
+0006-arm64-psci-panic-reset.patch
+0007-iokit-tegra-source-storage-personality.patch

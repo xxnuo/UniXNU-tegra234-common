@@ -1,0 +1,20 @@
+From: UniXNU-tegra234-common
+Subject: [PATCH] pexpert: raise MAX_CPU_CLUSTERS to 4 for Tegra234
+
+Tegra234 (Jetson AGX Orin) has 12 Cortex-A78AE cores arranged across 3
+physical DSU clusters (Aff2=0..2, 4 cores each). Raise MAX_CPU_CLUSTERS
+from 2 (left by arm64-aff2-mpidr-and-16cpus.patch) to 4 so all 3 clusters
+fit cleanly with headroom.
+---
+diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
+index 14e3442..241e183 100644
+--- a/pexpert/pexpert/arm64/board_config.h
++++ b/pexpert/pexpert/arm64/board_config.h
+@@ -309,6 +309,6 @@
+ 
+ #define MAX_L2_CLINE                   6
+ #define MAX_CPUS                       16
+-#define MAX_CPU_CLUSTERS               2
++#define MAX_CPU_CLUSTERS               4
+ 
+ #define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */

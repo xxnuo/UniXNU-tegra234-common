@@ -1,0 +1,87 @@
+From: UniXNU-tegra234-common
+Subject: [PATCH] arm64: fall back to PSCI SYSTEM_RESET on panic and restart
+
+ArmDTPlatform/ArmCpu do not install PE_halt_restart, so early panics
+and PEHaltRestart(kPERestartCPU) return -1 and spin in halt_all_cpus().
+Invoke PSCI SYSTEM_RESET (0x84000009 via smc #0) directly from
+kdp_machine_reboot_type() when PE_halt_restart is NULL or returns on a
+reset request, and from IOPlatformExpert::haltRestart() when
+PE_halt_restart is NULL.
+
+Unattended boot-timeout resets (orin-autoreset=<seconds>) are owned by
+the NVMe driver timer calling PEHaltRestart(kPERestartCPU); this patch
+owns only the panic/restart PSCI fallback.
+---
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+index 76555f6..d5af8eb 100644
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -363,6 +363,19 @@ IOPlatformExpert::haltRestart(unsigned int type)
+ 	if (PE_halt_restart) {
+ 		return (*PE_halt_restart)(type);
+ 	} else {
++#if defined(__arm64__)
++		if (type == kPERestartCPU || type == kPEPanicRestartCPU ||
++		    type == kPEPanicRestartCPUNoCallouts) {
++			register uint64_t x0 __asm__("x0") = 0x84000009ULL;
++			register uint64_t x1 __asm__("x1") = 0;
++			register uint64_t x2 __asm__("x2") = 0;
++			register uint64_t x3 __asm__("x3") = 0;
++			__asm__ volatile("dsb sy\n\tisb\n\tsmc #0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3) : "memory");
++			for (;;) {
++				__asm__ volatile("wfe");
++			}
++		}
++#endif /* defined(__arm64__) */
+ 		return -1;
+ 	}
+ }
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index 48f9405..fd6f99a 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1387,14 +1387,44 @@ panic_stackshot_release_lock(void)
+ 	DebuggerUnlock();
+ }
+ 
++#if defined(__arm64__)
++static void __attribute__((noreturn))
++tegra234_psci_system_reset(void)
++{
++	register uint64_t x0 __asm__("x0") = 0x84000009ULL;
++	register uint64_t x1 __asm__("x1") = 0;
++	register uint64_t x2 __asm__("x2") = 0;
++	register uint64_t x3 __asm__("x3") = 0;
++	__asm__ volatile("dsb sy\n\tisb\n\tsmc #0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3) : "memory");
++	for (;;) {
++		__asm__ volatile("wfe");
++	}
++}
++#endif /* defined(__arm64__) */
++
+ static void
+ kdp_machine_reboot_type(unsigned int type, uint64_t debugger_flags)
+ {
++#if defined(__arm64__)
++	extern int (*PE_halt_restart)(unsigned int type);
++	bool is_reset = (type == kPEPanicRestartCPU ||
++	    type == kPEPanicRestartCPUNoCallouts ||
++	    type == kPERestartCPU);
++	/* Avoid PEHaltRestartInternal() locking/PMRootDomain paths before platform init. */
++	if (is_reset && PE_halt_restart == NULL) {
++		tegra234_psci_system_reset();
++	}
++#endif /* defined(__arm64__) */
+ 	if ((type == kPEPanicRestartCPU) && (debugger_flags & DEBUGGER_OPTION_SKIP_PANICEND_CALLOUTS)) {
+ 		PEHaltRestart(kPEPanicRestartCPUNoCallouts);
+ 	} else {
+ 		PEHaltRestart(type);
+ 	}
++#if defined(__arm64__)
++	if (is_reset) {
++		tegra234_psci_system_reset();
++	}
++#endif /* defined(__arm64__) */
+ 	halt_all_cpus(TRUE);
+ }
+ 

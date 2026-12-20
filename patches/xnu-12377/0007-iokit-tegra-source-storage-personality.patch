@@ -1,0 +1,24 @@
+From: UniXNU-tegra234-common
+Subject: [PATCH] iokit: register TegraSourceStorage matching personality
+
+Add a KernelConfigTables.cpp personality matching IOPlatformExpertDevice
+to start TegraSourceStorage when XNU_TEGRA_NVME_STORAGE=1 (passed via
+CONFIG_XNU_EXTRA_CFLAGS since build-xnu-4k-baseline.sh does not forward
+XNU_SOURCE_STORAGE into KernelConfigTables.cpo_CFLAGS_ADD).
+---
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -105,4 +105,12 @@ const char * gIOKernelConfigTables =
+     "     'IOProbeScore'    = 500:32;"
+     "   }"
+ #endif
++#if defined(XNU_TEGRA_NVME_STORAGE) && XNU_TEGRA_NVME_STORAGE
++    "   ,{"
++    "     'IOClass'         = TegraSourceStorage;"
++    "     'IOMatchCategory' = TegraSourceStorage;"
++    "     'IOProviderClass' = IOPlatformExpertDevice;"
++    "     'IOProbeScore'    = 500:32;"
++    "   }"
++#endif
+     ")";
