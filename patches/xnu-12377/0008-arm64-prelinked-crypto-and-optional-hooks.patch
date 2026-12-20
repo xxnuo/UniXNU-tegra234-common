@@ -1,0 +1,81 @@
+Skip OSKext's source-corecrypto14 shortcut when crypto bootstrap is prelinked
+(XNU_CRYPTO_BOOTSTRAP_PRELINKED=1) so the original com.apple.kec.corecrypto
+starts through OSKext::start(), matching prng_random.o_CFLAGS_ADD.
+
+Also supply hidden weak defaults for optional ArmCpu and kern_exit.c
+weak_import hooks because static arm64e kernel linking rejects unresolved
+weak_import references.
+
+diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -81,7 +81,7 @@ extern "C" {
+ #if CONFIG_MACF
+ extern "C" int mac_late;
+ #endif
+-#if defined(XNU_SOURCE_CORECRYPTO14)
++#if defined(XNU_SOURCE_CORECRYPTO14) && !defined(XNU_CRYPTO_BOOTSTRAP_PRELINKED)
+ extern "C" kmod_info_t *source_corecrypto14_original(void);
+ extern "C" kern_return_t source_corecrypto14_start_once(kmod_info_t *module, void *data);
+ #endif
+@@ -8513,7 +8513,7 @@ OSKext::start(bool startDependenciesFlag)
+ 	OSKextLogKextInfo(this, kmod_info->address, kmod_info->size, firehose_tracepoint_code_load);
+ 	result = OSRuntimeInitializeCPP(this);
+ 	if (result == KERN_SUCCESS) {
+-#if defined(XNU_SOURCE_CORECRYPTO14)
++#if defined(XNU_SOURCE_CORECRYPTO14) && !defined(XNU_CRYPTO_BOOTSTRAP_PRELINKED)
+ 		if (kmod_info == source_corecrypto14_original()) {
+ 			/* The kernel already started the original corecrypto; share that one result. */
+ 			result = source_corecrypto14_start_once(kmod_info, kmodStartData);
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -1251,5 +1251,48 @@ sleep_token_buffer_init(void)
+ 		/* Map the page into the kernel space */
+ 		sleepTokenBuffer = ml_io_map(((vm_offset_t const *)prop)[0], ((vm_size_t const *)prop)[1]);
+ 	}
+ }
+ #endif
++
++/*
++ * Optional board, display, and trace hooks referenced as weak_import by ArmCpu
++ * and kern_exit.c. Static arm64e kernel linking rejects unresolved weak_import
++ * symbols, so provide hidden weak defaults that a real implementation overrides.
++ */
++extern void (*arm64_platform_sleep_hook)(boolean_t boot_cpu)
++    __attribute__((weak, visibility("hidden")));
++extern boolean_t (*arm64_platform_idle_enter_hook)(cpu_id_t cpu_id, boolean_t no_local_timer,
++    boolean_t (*migrate_local_timers)(void)) __attribute__((weak, visibility("hidden")));
++extern void (*arm64_platform_idle_resume_hook)(cpu_id_t cpu_id)
++    __attribute__((weak, visibility("hidden")));
++extern volatile uint32_t native_legacy_panel_off __attribute__((weak, visibility("hidden")));
++extern volatile uint32_t native_external_display_active __attribute__((weak, visibility("hidden")));
++extern volatile uint32_t sheng_system_sleeping __attribute__((weak, visibility("hidden")));
++extern bool sheng_sched_has_active_gpu_render(void) __attribute__((weak, visibility("hidden")));
++extern void native_exit_trace(int pid, const char *name, int status)
++    __attribute__((weak, visibility("hidden")));
++
++__attribute__((weak, visibility("hidden")))
++void (*arm64_platform_sleep_hook)(boolean_t boot_cpu) = NULL;
++__attribute__((weak, visibility("hidden")))
++boolean_t (*arm64_platform_idle_enter_hook)(cpu_id_t cpu_id, boolean_t no_local_timer,
++    boolean_t (*migrate_local_timers)(void)) = NULL;
++__attribute__((weak, visibility("hidden")))
++void (*arm64_platform_idle_resume_hook)(cpu_id_t cpu_id) = NULL;
++__attribute__((weak, visibility("hidden")))
++volatile uint32_t native_legacy_panel_off = 0;
++__attribute__((weak, visibility("hidden")))
++volatile uint32_t native_external_display_active = 0;
++__attribute__((weak, visibility("hidden")))
++volatile uint32_t sheng_system_sleeping = 0;
++__attribute__((weak, visibility("hidden")))
++bool
++sheng_sched_has_active_gpu_render(void)
++{
++	return false;
++}
++__attribute__((weak, visibility("hidden")))
++void
++native_exit_trace(int pid __unused, const char *name __unused, int status __unused)
++{
++}
