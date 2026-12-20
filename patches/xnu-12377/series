@@ -1,0 +1,5 @@
+# Ordered XNU 12377.121.6 patches for NVIDIA Tegra234 (Jetson AGX Orin).
+0001-arm64-el2-to-el1-reset.patch
+0002-arm64-commpage-pauth-any-algo.patch
+0003-arm64-emulate-sha3-fjcvtzs-frintts.patch
+0004-pexpert-tegra-tcu-serial.patch

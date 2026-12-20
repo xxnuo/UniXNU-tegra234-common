@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Shared NVIDIA Tegra234 SoC description for UniXNU format-2 device trees.
+// Board DTS files include this file and supply /model, /compatible, /memory,
+// and any board-specific reserved-memory nodes.
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <31250000>;
+
+		// Cluster 0 (Aff2 = 0): Cortex-A78AE r0p1 (MIDR_EL1 = 0x410fd421)
+		cpu0: cpu@000000 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x000000>;
+			unixnu,cluster-type = "P";
+		};
+
+		cpu1: cpu@000100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x000100>;
+			unixnu,cluster-type = "P";
+		};
+
+		cpu2: cpu@000200 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x000200>;
+			unixnu,cluster-type = "P";
+		};
+
+		cpu3: cpu@000300 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x000300>;
+			unixnu,cluster-type = "P";
+		};
+
+		// Cluster 1 (Aff2 = 1): Cortex-A78AE r0p1
+		cpu4: cpu@010000 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x010000>;
+			unixnu,cluster-type = "P";
+		};
+
+		cpu5: cpu@010100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x010100>;
+			unixnu,cluster-type = "P";
+		};
+
+		cpu6: cpu@010200 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x010200>;
+			unixnu,cluster-type = "P";
+		};
+
+		cpu7: cpu@010300 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x010300>;
+			unixnu,cluster-type = "P";
+		};
+
+		// Cluster 2 (Aff2 = 2): Cortex-A78AE r0p1
+		cpu8: cpu@020000 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x020000>;
+			unixnu,cluster-type = "P";
+		};
+
+		cpu9: cpu@020100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x020100>;
+			unixnu,cluster-type = "P";
+		};
+
+		cpu10: cpu@020200 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x020200>;
+			unixnu,cluster-type = "P";
+		};
+
+		cpu11: cpu@020300 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a78ae";
+			reg = <0x020300>;
+			unixnu,cluster-type = "P";
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		interrupt-parent = <&gic>;
+
+		// ArmCpu::mapGic() expects /arm-io/intc with exact 11-byte "arm,gic-v3"
+		// compatible string (no trailing fallback string).
+		gic: interrupt-controller@f400000 {
+			unixnu,adt-name = "intc";
+			compatible = "arm,gic-v3";
+			#interrupt-cells = <3>;
+			interrupt-controller;
+			reg = <0x0 0x0f400000 0x0 0x10000>,
+			      <0x0 0x0f440000 0x0 0x200000>;
+			redistributor-stride = <0x0 0x20000>;
+			status = "okay";
+		};
+
+		// Tegra234 Combined UART (TCU) HSP shared mailbox registers.
+		tcu: serial@c168000 {
+			unixnu,adt-name = "tcu";
+			compatible = "nvidia,tegra234-tcu", "nvidia,tegra194-tcu";
+			reg = <0x0 0x0c168000 0x0 0x1000>,
+			      <0x0 0x03c10000 0x0 0x1000>;
+			reg-names = "tx", "rx";
+			status = "okay";
+		};
+
+		// Non-ISO SMMU-500 covering PCIe C7 NVMe (stream 0x13).
+		smmu_niso0: iommu@12000000 {
+			unixnu,adt-name = "smmu-niso0";
+			compatible = "nvidia,tegra234-smmu", "nvidia,smmu-500";
+			reg = <0x0 0x12000000 0x0 0x1000000>,
+			      <0x0 0x11000000 0x0 0x1000000>;
+			#iommu-cells = <1>;
+			status = "okay";
+		};
+
+		// PCIe 0004:01:00.0 NVMe BAR0 (WD Blue SN580 500GB, 15b7:5041).
+		nvme0: nvme@2428000000 {
+			unixnu,adt-name = "nvme";
+			compatible = "nvme,pci15b7,5041", "pci-nvme";
+			reg = <0x24 0x28000000 0x0 0x4000>;
+			iommus = <&smmu_niso0 0x13>;
+			status = "okay";
+		};
+	};
+};

@@ -1,0 +1,102 @@
+From: UniXNU-tegra234-common
+Subject: [PATCH] arm64: drop EL2 to EL1h on reset_vector and start_first_cpu
+
+On Tegra234 (Jetson AGX Orin), both EDK2 UEFI and TF-A PSCI CPU_ON enter
+secondary cores at EL2 (CurrentEL == 8). Drop to EL1h (SPSR_EL2 = 0x3c5)
+before touching EL1 boot state while preserving x0 (boot_args pointer if
+entered on the cold boot path) and x19-x21.
+
+Configures HCR_EL2 (RW|APK|API), CPTR_EL2 (RES1, TFP=0), HSTR_EL2,
+CNTHCTL_EL2 (EL1PCTEN|EL1PCEN), CNTVOFF_EL2, VPIDR_EL2/VMPIDR_EL2,
+ICC_SRE_EL2/ICH_HCR_EL2 (when GICv3 is present), and sanitizes SCTLR_EL1
+before invalidating TLBs and executing eret.
+---
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+index 325192c..b785bdf 100644
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -90,6 +90,67 @@
+ #endif /* defined(KERNEL_INTEGRITY_KTRR) */
+ .endmacro
+ 
++/*
++ * Drop from EL2 (CurrentEL == 8) to EL1h (SPSR_EL2 = 0x3c5) when firmware
++ * or PSCI CPU_ON enters at EL2 (e.g. Tegra234). Preserves x0 and x19-x21;
++ * clobbers only x9 and x10.
++ */
++.macro DROP_EL2_TO_EL1
++	mrs		x9, CurrentEL
++	cmp		x9, #8								// CurrentEL == EL2 (2 << 2)
++	b.ne	Lel1_entry_\@
++	mrs		x9, SCTLR_EL2
++	bic		x9, x9, #1							// M = 0
++	bic		x9, x9, #4							// C = 0
++	bic		x9, x9, #0x1000						// I = 0
++	msr		SCTLR_EL2, x9
++	isb
++	mov		x9, #(1 << 31)						// HCR_EL2.RW (AArch64 EL1)
++	mov		x10, #((1 << 8) | (1 << 9))			// HCR_EL2.APK (bit 40) | API (bit 41)
++	orr		x9, x9, x10, lsl #32
++	msr		HCR_EL2, x9
++	isb
++	mov		x9, #0x33ff							// CPTR_EL2: RES1 bits, TFP = 0 (no FP/SIMD trap)
++	msr		CPTR_EL2, x9
++	msr		HSTR_EL2, xzr
++	mov		x9, #3								// CNTHCTL_EL2: EL1PCTEN | EL1PCEN
++	msr		CNTHCTL_EL2, x9
++	msr		CNTVOFF_EL2, xzr
++	mrs		x9, MIDR_EL1
++	msr		VPIDR_EL2, x9
++	mrs		x9, MPIDR_EL1
++	msr		VMPIDR_EL2, x9
++	mrs		x9, ID_AA64PFR0_EL1
++	ubfx	x9, x9, #24, #4						// ID_AA64PFR0_EL1.GIC
++	cbz		x9, Lno_gic_el2_\@
++	mov		x9, #0xf							// ICC_SRE_EL2: SRE | DFB | DIB | Enable
++	msr		S3_4_C12_C9_5, x9
++	isb
++	msr		S3_4_C12_C11_0, xzr					// ICH_HCR_EL2 = 0
++Lno_gic_el2_\@:
++	mrs		x9, SCTLR_EL1
++	bic		x9, x9, #1							// M = 0
++	bic		x9, x9, #2							// A = 0
++	bic		x9, x9, #4							// C = 0
++	bic		x9, x9, #0x1000						// I = 0
++	bic		x9, x9, #(1 << 19)					// WXN = 0
++	bic		x9, x9, #((1 << 24) | (1 << 25))	// E0E = 0, EE = 0
++	msr		SCTLR_EL1, x9
++	isb
++	tlbi	alle2
++	tlbi	vmalle1
++	dsb		sy
++	isb
++	mov		x9, #0x3c5							// DAIF masked, EL1h
++	msr		SPSR_EL2, x9
++	adr		x9, Lel1_entry_\@
++	msr		ELR_EL2, x9
++	dsb		sy
++	isb
++	eret
++Lel1_entry_\@:
++.endmacro
++
+ /*
+  * Checks the reset handler for global and CPU-specific reset-assist functions,
+  * then jumps to the reset handler with boot args and cpu data. This is copied
+@@ -128,6 +189,7 @@ LEXT(LowResetVectorBase)
+ 	.globl EXT(reset_vector)
+ LEXT(reset_vector)
+ 	// Preserve x0 for start_first_cpu, if called
++	DROP_EL2_TO_EL1
+ 	// Unlock the core for debugging
+ 	msr		OSLAR_EL1, xzr
+ 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
+@@ -474,6 +536,8 @@ start_cpu:
+ 	.globl EXT(start_first_cpu)
+ LEXT(start_first_cpu)
+ 
++	DROP_EL2_TO_EL1
++
+ 	// Unlock the core for debugging
+ 	msr		OSLAR_EL1, xzr
+ 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts

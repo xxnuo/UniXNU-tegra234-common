@@ -1,0 +1,80 @@
+From: UniXNU-tegra234-common
+Subject: [PATCH] arm64: report pointer authentication for QARMA5 and QARMA3 CPUs
+
+Non-Apple ARMv8.3+ CPUs (such as Cortex-A78AE on Tegra234) advertise
+pointer authentication through ID_AA64ISAR1_EL1.APA/GPA (QARMA5) or
+ID_AA64ISAR2_EL1.APA3/GPA3 (QARMA3) rather than Apple's API/GPI fields.
+Take the highest level across API/APA/APA3 for FEAT_PAuth, FEAT_PAuth2,
+FEAT_FPAC, FEAT_FPACCOMBINE, and kHasFeatPAuth, and across GPI/GPA/GPA3
+for gARM_FEAT_PACIMP and kHasArmv8GPI.
+
+Adapted from xnulinux 0030-linux64-pointer-authentication-by-any-algorithm.patch.
+---
+diff --git a/osfmk/arm/commpage/commpage.c b/osfmk/arm/commpage/commpage.c
+index 1f672e9..103baec 100644
+--- a/osfmk/arm/commpage/commpage.c
++++ b/osfmk/arm/commpage/commpage.c
+@@ -487,7 +487,31 @@ commpage_init_arm_optional_features_isar1(uint64_t *commpage_bits)
+ 		gARM_FEAT_FRINTTS = 1;
+ 		bits |= kHasFeatFRINTTS;
+ 	}
+-	if ((isar1 & ID_AA64ISAR1_EL1_GPI_MASK) >= ID_AA64ISAR1_EL1_GPI_EN) {
++	/*
++	 * Pointer authentication using the CPU's implementation-defined algorithm
++	 * (API/GPI), QARMA5 (APA/GPA), or QARMA3 (ID_AA64ISAR2_EL1.APA3/GPA3).
++	 * The fields share level encodings, so compare the maximum moved to
++	 * API's/GPI's bit position.
++	 */
++#ifndef ID_AA64ISAR2_EL1_GPA3_OFFSET
++#define ID_AA64ISAR2_EL1_GPA3_OFFSET    8
++#define ID_AA64ISAR2_EL1_GPA3_MASK      (0xfull << ID_AA64ISAR2_EL1_GPA3_OFFSET)
++#endif
++#ifndef ID_AA64ISAR2_EL1_APA3_OFFSET
++#define ID_AA64ISAR2_EL1_APA3_OFFSET    12
++#define ID_AA64ISAR2_EL1_APA3_MASK      (0xfull << ID_AA64ISAR2_EL1_APA3_OFFSET)
++#endif
++	uint64_t isar2 = __builtin_arm_rsr64("ID_AA64ISAR2_EL1");
++	uint64_t gpac = isar1 & ID_AA64ISAR1_EL1_GPI_MASK;
++	uint64_t gpa = ((isar1 & ID_AA64ISAR1_EL1_GPA_MASK) >> ID_AA64ISAR1_EL1_GPA_OFFSET) << ID_AA64ISAR1_EL1_GPI_OFFSET;
++	uint64_t gpa3 = ((isar2 & ID_AA64ISAR2_EL1_GPA3_MASK) >> ID_AA64ISAR2_EL1_GPA3_OFFSET) << ID_AA64ISAR1_EL1_GPI_OFFSET;
++	if (gpa > gpac) {
++		gpac = gpa;
++	}
++	if (gpa3 > gpac) {
++		gpac = gpa3;
++	}
++	if (gpac >= ID_AA64ISAR1_EL1_GPI_EN) {
+ 		gARM_FEAT_PACIMP = 1;
+ 		bits |= kHasArmv8GPI;
+ 	}
+@@ -507,17 +531,26 @@ commpage_init_arm_optional_features_isar1(uint64_t *commpage_bits)
+ 		gARM_FEAT_JSCVT = 1;
+ 		bits |= kHasFeatJSCVT;
+ 	}
+-	if ((isar1 & ID_AA64ISAR1_EL1_API_MASK) >= ID_AA64ISAR1_EL1_API_PAuth_EN) {
++	uint64_t pac = isar1 & ID_AA64ISAR1_EL1_API_MASK;
++	uint64_t apa = ((isar1 & ID_AA64ISAR1_EL1_APA_MASK) >> ID_AA64ISAR1_EL1_APA_OFFSET) << ID_AA64ISAR1_EL1_API_OFFSET;
++	uint64_t apa3 = ((isar2 & ID_AA64ISAR2_EL1_APA3_MASK) >> ID_AA64ISAR2_EL1_APA3_OFFSET) << ID_AA64ISAR1_EL1_API_OFFSET;
++	if (apa > pac) {
++		pac = apa;
++	}
++	if (apa3 > pac) {
++		pac = apa3;
++	}
++	if (pac >= ID_AA64ISAR1_EL1_API_PAuth_EN) {
+ 		gARM_FEAT_PAuth = 1;
+ 		bits |= kHasFeatPAuth;
+ 	}
+-	if ((isar1 & ID_AA64ISAR1_EL1_API_MASK) >= ID_AA64ISAR1_EL1_API_PAuth2_EN) {
++	if (pac >= ID_AA64ISAR1_EL1_API_PAuth2_EN) {
+ 		gARM_FEAT_PAuth2 = 1;
+ 	}
+-	if ((isar1 & ID_AA64ISAR1_EL1_API_MASK) >= ID_AA64ISAR1_EL1_API_FPAC_EN) {
++	if (pac >= ID_AA64ISAR1_EL1_API_FPAC_EN) {
+ 		gARM_FEAT_FPAC = 1;
+ 	}
+-	if ((isar1 & ID_AA64ISAR1_EL1_API_MASK) >= ID_AA64ISAR1_EL1_API_FPACCOMBINE) {
++	if (pac >= ID_AA64ISAR1_EL1_API_FPACCOMBINE) {
+ 		gARM_FEAT_FPACCOMBINE = 1;
+ 	}
+ 	if ((isar1 & ID_AA64ISAR1_EL1_DPB_MASK) >= ID_AA64ISAR1_EL1_DPB_EN) {

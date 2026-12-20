@@ -1,0 +1,147 @@
+From: UniXNU-tegra234-common
+Subject: [PATCH] pexpert: add Tegra234 TCU HSP mailbox serial backend
+
+Enable early polling serial console over the Tegra234 Combined UART (TCU)
+HSP shared mailbox when boot-arg tegra-tcu=1 is present. Maps TX
+(0x0c168000) and RX (0x03c10000) using ml_io_map().
+
+TX polls bit 31 == 0 and writes (1U << 31) | (1U << 24) | ch with dsb sy.
+RX unpacks up to 3 bytes when bit 31 is set (NUM_BYTES in bits [25:24]),
+acknowledging empty flush packets as well by clearing the mailbox word.
+---
+diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
+index 032d9e0..7bb8f17 100644
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -84,6 +84,116 @@ struct pe_serial_functions {
+ 
+ MARK_AS_HIBERNATE_DATA_CONST_LATE static struct pe_serial_functions* gPESF = NULL;
+ 
++#if defined(__arm64__)
++#define TEGRA_TCU_TX_PHYS               0x0c168000ULL
++#define TEGRA_TCU_RX_PHYS               0x03c10000ULL
++#define TEGRA_TCU_MBOX_SIZE             0x1000UL
++#define TEGRA_TCU_MBOX_FULL             (1U << 31)
++#define TEGRA_TCU_MBOX_NUM_BYTES_SHIFT  24
++#define TEGRA_TCU_MBOX_NUM_BYTES_MASK   0x3U
++#define TEGRA_TCU_TX_POLL_LIMIT         100000U
++
++static volatile uint32_t *tegra_tcu_tx = NULL;
++static volatile uint32_t *tegra_tcu_rx = NULL;
++static uint8_t tegra_tcu_rx_buf[3];
++static unsigned int tegra_tcu_rx_pos = 0;
++static unsigned int tegra_tcu_rx_len = 0;
++
++static void
++tegra_tcu_hw_init(void)
++{
++}
++
++static unsigned int
++tegra_tcu_tx_ready(void)
++{
++	if (tegra_tcu_tx == NULL) {
++		return 0;
++	}
++	for (unsigned int i = 0; i < TEGRA_TCU_TX_POLL_LIMIT; i++) {
++		if ((*tegra_tcu_tx & TEGRA_TCU_MBOX_FULL) == 0) {
++			return 1;
++		}
++	}
++	return 0;
++}
++
++static void
++tegra_tcu_tx_put(uint8_t c)
++{
++	if (tegra_tcu_tx == NULL) {
++		return;
++	}
++	*tegra_tcu_tx = TEGRA_TCU_MBOX_FULL | (1U << TEGRA_TCU_MBOX_NUM_BYTES_SHIFT) | (uint32_t)c;
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++
++static unsigned int
++tegra_tcu_rx_ready(void)
++{
++	if (tegra_tcu_rx_pos < tegra_tcu_rx_len) {
++		return 1;
++	}
++	if (tegra_tcu_rx == NULL) {
++		return 0;
++	}
++	uint32_t val = *tegra_tcu_rx;
++	if ((val & TEGRA_TCU_MBOX_FULL) == 0) {
++		return 0;
++	}
++	unsigned int count = (val >> TEGRA_TCU_MBOX_NUM_BYTES_SHIFT) & TEGRA_TCU_MBOX_NUM_BYTES_MASK;
++	if (count > 3) {
++		count = 3;
++	}
++	for (unsigned int i = 0; i < count; i++) {
++		tegra_tcu_rx_buf[i] = (uint8_t)((val >> (i * 8)) & 0xffU);
++	}
++	tegra_tcu_rx_pos = 0;
++	tegra_tcu_rx_len = count;
++	*tegra_tcu_rx = 0;
++	__asm__ volatile("dsb sy" ::: "memory");
++	return tegra_tcu_rx_len > 0 ? 1 : 0;
++}
++
++static uint8_t
++tegra_tcu_rx_get(void)
++{
++	if (tegra_tcu_rx_pos < tegra_tcu_rx_len) {
++		return tegra_tcu_rx_buf[tegra_tcu_rx_pos++];
++	}
++	return 0;
++}
++
++static bool
++tegra_tcu_init(void)
++{
++	uint32_t enabled = 0;
++	if (!PE_parse_boot_argn("tegra-tcu", &enabled, sizeof(enabled)) || enabled == 0) {
++		return false;
++	}
++	if (tegra_tcu_tx == NULL || tegra_tcu_rx == NULL) {
++		vm_offset_t tx_va = ml_io_map(TEGRA_TCU_TX_PHYS, TEGRA_TCU_MBOX_SIZE);
++		vm_offset_t rx_va = ml_io_map(TEGRA_TCU_RX_PHYS, TEGRA_TCU_MBOX_SIZE);
++		if (tx_va == 0 || rx_va == 0) {
++			return false;
++		}
++		tegra_tcu_tx = (volatile uint32_t *)(uintptr_t)tx_va;
++		tegra_tcu_rx = (volatile uint32_t *)(uintptr_t)rx_va;
++	}
++	return true;
++}
++
++static struct pe_serial_functions tegra_tcu_functions = {
++	.init = tegra_tcu_hw_init,
++	.transmit_ready = tegra_tcu_tx_ready,
++	.transmit_data = tegra_tcu_tx_put,
++	.receive_ready = tegra_tcu_rx_ready,
++	.receive_data = tegra_tcu_rx_get,
++	.has_irq = false,
++	.device = SERIAL_UNKNOWN,
++};
++#endif /* defined(__arm64__) */
++
+ /**
+  * Whether uart has been initialized already. This value is kept across a
+  * sleep/wake cycle so we know we need to reinitialize when serial_init is
+@@ -899,6 +1009,14 @@ serial_init(void)
+ 		return gPESF != NULL;
+ 	}
+ 
++#if defined(__arm64__)
++	if (tegra_tcu_init()) {
++		register_serial_functions(&tegra_tcu_functions);
++		uart_initted = true;
++		return 1;
++	}
++#endif /* defined(__arm64__) */
++
+ 	soc_base = pe_arm_get_soc_base_phys();
+ 
+ 	if (soc_base == 0) {

@@ -1,0 +1,10 @@
+schema_version = 2
+
+[soc]
+name = "tegra234"
+description = "NVIDIA Tegra234 (Jetson AGX Orin 12x Cortex-A78AE r0p1)"
+source_repository = "https://github.com/UniXNU/UniXNU-tegra234-common"
+hardware_reference = "tegra234-p3737-0000+p3701-0005-nv.dtb (L4T R39.2.1)"
+
+[components]
+include = ["ArmDTPlatform", "ArmCpu", "XnuPrelink"]
