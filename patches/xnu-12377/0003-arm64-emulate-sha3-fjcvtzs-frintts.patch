@@ -1,17 +1,19 @@
 From: UniXNU-tegra234-common
-Subject: [PATCH] arm64: emulate EL0 FEAT_SHA3, FJCVTZS, and FEAT_FRINTTS
+Subject: [PATCH] arm64: emulate FEAT_SHA3 (EL0/EL1), FJCVTZS, and FEAT_FRINTTS
 
 Cortex-A78AE lacks hardware FEAT_SHA3, FEAT_JSCVT (FJCVTZS), and
-FEAT_FRINTTS (FRINT32/64{Z,X}), which trap as ESR_EC_UNCATEGORIZED in
-macOS user space. Emulate them in handle_uncategorized() using pure
-scalar GPR integer operations with noinline and register barriers so
-clang cannot emit the missing instructions into the kernel.
+FEAT_FRINTTS (FRINT32/64{Z,X}). macOS 27.3 kernel kexts (FairPlayIOKit,
+corecrypto, EndpointSecurity, IO80211Family, Libm) execute FEAT_SHA3
+unconditionally at EL1, and user space uses all three extensions. Emulate
+them in handle_uncategorized() using pure scalar GPR integer operations
+with noinline and register barriers so clang cannot emit the missing
+instructions into the kernel.
 
 On bare-metal XNU, SPILL_REGISTERS (osfmk/arm64/exception_asm.h) saves
-q0..q31, FPSR, and FPCR into thread->machine.uNeon->ns_64 on exception
-entry and exception_return restores them on return to EL0. Validate
-is_saved_state64(state), PSR64_IS_USER64, thread->machine.uNeon != NULL,
-and is_neon_saved_state64() before accessing ns64.
+q0..q31, FPSR, and FPCR into context->ns.ns_64 on exception entry and
+Lexception_return_restore_registers restores them on return to both EL0
+and EL1. EL1 FEAT_SHA3 operates directly on context->ns.ns_64 (offsetof
+ss == 0); EL0 continues using thread->machine.uNeon->ns_64.
 
 Adapted from xnulinux 0021-linux64-emulate-sha3.patch (hosted hooks removed).
 ---
@@ -19,21 +21,18 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 index 93be76d..1b1534b 100644
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -1180,6 +1180,324 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+@@ -1180,6 +1180,344 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
  	}
  }
  
 +/*
-+ * emulate ARMv8.2-SHA3 Advanced SIMD instructions (EOR3, BCAX, RAX1, XAR) for EL0 on
-+ * CPUs lacking FEAT_SHA3 (e.g. Cortex-A78AE).
++ * emulate ARMv8.2-SHA3 Advanced SIMD instructions (EOR3, BCAX, RAX1, XAR) for EL0/EL1
++ * on CPUs lacking FEAT_SHA3 (e.g. Cortex-A78AE). Operates purely on the spilled NEON
++ * frame (restored unconditionally by Lexception_return_restore_registers on ERET).
 + */
 +static __attribute__((noinline)) bool
-+arm64_emulate_sha3(arm_saved_state_t *state, uint32_t insn)
++arm64_emulate_sha3_ns(arm_saved_state_t *state, arm_neon_saved_state64_t *ns64, uint32_t insn)
 +{
-+	if (!is_saved_state64(state) || !PSR64_IS_USER64(get_saved_state_cpsr(state))) {
-+		return false;
-+	}
-+
 +	bool is_eor3 = (insn & 0xffe08000u) == 0xce000000u;
 +	bool is_bcax = (insn & 0xffe08000u) == 0xce200000u;
 +	bool is_rax1 = (insn & 0xffe0fc00u) == 0xce608c00u;
@@ -42,12 +41,6 @@ index 93be76d..1b1534b 100644
 +		return false;
 +	}
 +
-+	thread_t thread = current_thread();
-+	if (thread == THREAD_NULL || thread->machine.uNeon == NULL || !is_neon_saved_state64(thread->machine.uNeon)) {
-+		return false;
-+	}
-+
-+	arm_neon_saved_state64_t *ns64 = neon_state64(thread->machine.uNeon);
 +	unsigned rd = insn & 0x1fu;
 +	unsigned rn = (insn >> 5) & 0x1fu;
 +	unsigned rm = (insn >> 16) & 0x1fu;
@@ -84,6 +77,35 @@ index 93be76d..1b1534b 100644
 +	memcpy(&ns64->v.q[rd], res, sizeof(res));
 +	add_saved_state_pc(state, 4);
 +	return true;
++}
++
++static __attribute__((noinline)) bool
++arm64_emulate_sha3_el1(arm_saved_state_t *state, uint32_t insn)
++{
++	if (!is_saved_state64(state) || !PSR64_IS_KERNEL(get_saved_state_cpsr(state))) {
++		return false;
++	}
++	_Static_assert(__builtin_offsetof(arm_context_t, ss) == 0, "arm_context ss offset");
++	arm_context_t *ctx = (arm_context_t *)(void *)state;
++	if (!is_neon_saved_state64(&ctx->ns)) {
++		return false;
++	}
++	return arm64_emulate_sha3_ns(state, neon_state64(&ctx->ns), insn);
++}
++
++static __attribute__((noinline)) bool
++arm64_emulate_sha3(arm_saved_state_t *state, uint32_t insn)
++{
++	if (!is_saved_state64(state) || !PSR64_IS_USER64(get_saved_state_cpsr(state))) {
++		return false;
++	}
++
++	thread_t thread = current_thread();
++	if (thread == THREAD_NULL || thread->machine.uNeon == NULL || !is_neon_saved_state64(thread->machine.uNeon)) {
++		return false;
++	}
++
++	return arm64_emulate_sha3_ns(state, neon_state64(thread->machine.uNeon), insn);
 +}
 +
 +#define ARM64_EMUL_FPSR_IOC (1u << 0)
@@ -344,7 +366,15 @@ index 93be76d..1b1534b 100644
  /*
   * Uncategorized exceptions are a catch-all for general execution errors.
   * ARM64_TODO: For now, we assume this is for undefined instruction exceptions.
-@@ -1257,6 +1575,17 @@ handle_uncategorized(arm_saved_state_t *state)
+@@ -1252,11 +1590,25 @@ handle_uncategorized(arm_saved_state_t *state)
+ 			current_thread()->machine.kpcb = NULL;
+ 			(void) ml_set_interrupts_enabled(interrupt_state);
+ 			return;
++		} else if ((instr & 0xfe000000u) == 0xce000000u &&
++		    arm64_emulate_sha3_el1(state, instr)) {
++			return;
+ 		} else {
+ 			panic("Undefined kernel instruction: pc=%p instr=%x", (void*)get_saved_state_pc(state), instr);
  		}
  	}
  
