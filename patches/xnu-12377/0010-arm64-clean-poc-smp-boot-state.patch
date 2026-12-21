@@ -1,0 +1,30 @@
+Clean SMP boot state to PoC before waking secondary cores in cpu_start().
+
+Secondary Cortex-A78AE cores (Aff2=0..2) enter start.s with M=0, C=0 and read
+CpuDataEntries, cpu_ttep, bootstrap_pagetables, and native_pac_keys directly
+from memory before enabling caches/MMU. Without cleaning CPU0's DSU L3 lines
+to PoC, secondary cores saw stale 0x0 for cpu_ttep and faulted on unmapped
+PA 0x38 (TF-A RAS Uncorrectable Error in IOB/ACI).
+
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -865,7 +865,18 @@ cpu_start(int cpu)
+ 		configure_coresight_registers(cpu_data_ptr);
+ 
+ 		flush_dcache((vm_offset_t)&CpuDataEntries[cpu], sizeof(cpu_data_entry_t), FALSE);
+ 		flush_dcache((vm_offset_t)cpu_data_ptr, sizeof(cpu_data_t), FALSE);
++		{
++			extern uint8_t bootstrap_pagetables[];
++			extern uint64_t native_pac_keys[];
++			flush_dcache((vm_offset_t)CpuDataEntries, sizeof(CpuDataEntries), FALSE);
++			flush_dcache((vm_offset_t)&cpu_ttep, sizeof(cpu_ttep), FALSE);
++			if (cpu_ttep != 0) {
++				flush_dcache((vm_offset_t)cpu_ttep, ARM_PGBYTES, TRUE);
++			}
++			flush_dcache((vm_offset_t)bootstrap_pagetables, BOOTSTRAP_TABLE_SIZE, FALSE);
++			flush_dcache((vm_offset_t)native_pac_keys, 11 * sizeof(uint64_t), FALSE);
++		}
+ #if CONFIG_SPTM
+ 		/**
+ 		 * On SPTM devices, CTRR is configured entirely by the SPTM. Due to this, this logic

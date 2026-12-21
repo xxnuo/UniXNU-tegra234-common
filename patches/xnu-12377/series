@@ -8,3 +8,4 @@
 0007-iokit-tegra-source-storage-personality.patch
 0008-arm64-prelinked-crypto-and-optional-hooks.patch
 0009-arm64-kernel-stack-shift.patch
+0010-arm64-clean-poc-smp-boot-state.patch
