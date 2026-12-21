@@ -1,5 +1,5 @@
 From: UniXNU-tegra234-common
-Subject: [PATCH] arm64: emulate FEAT_SHA3 (EL0/EL1), FJCVTZS, FEAT_FRINTTS, and FEAT_DIT
+Subject: [PATCH] arm64: emulate FEAT_SHA3 (EL0/EL1), FJCVTZS, FEAT_FRINTTS, FEAT_DIT, FEAT_SB, and FEAT_FlagM2
 
 Cortex-A78AE lacks hardware FEAT_SHA3, FEAT_JSCVT (FJCVTZS), and
 FEAT_FRINTTS (FRINT32/64{Z,X}). macOS 27.3 kernel kexts (FairPlayIOKit,
@@ -21,7 +21,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 index 93be76d..1b1534b 100644
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -1180,6 +1180,370 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+@@ -1180,6 +1180,392 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
  	}
  }
  
@@ -364,12 +364,13 @@ index 93be76d..1b1534b 100644
 +}
 +
 +/*
-+ * emulate ARMv8.4 FEAT_DIT (MRS/MSR DIT) for EL0/EL1 on CPUs lacking FEAT_DIT
-+ * (e.g. Cortex-A78AE). macOS 27.3 dyld timingsafe_enable_if_supported probes
-+ * DIT unconditionally. Returns 0 on MRS and treats MSR DIT as a no-op.
++ * emulate ARMv8.4/v8.5 FEAT_DIT (MRS/MSR DIT), FEAT_SB (SB), and FEAT_FlagM2
++ * (AXFLAG/XAFLAG) for EL0/EL1 on CPUs lacking them (e.g. Cortex-A78AE).
++ * macOS 27.3 dyld timingsafe_enable_if_supported executes DIT and SB
++ * unconditionally.
 + */
 +static __attribute__((noinline)) bool
-+arm64_emulate_dit(arm_saved_state_t *state, uint32_t insn)
++arm64_emulate_sys_ext(arm_saved_state_t *state, uint32_t insn)
 +{
 +	if (!is_saved_state64(state)) {
 +		return false;
@@ -386,20 +387,41 @@ index 93be76d..1b1534b 100644
 +		add_saved_state_pc(state, 4);
 +		return true;
 +	}
++	if (insn == 0xd50330ffu) {
++		__asm__ volatile("dsb sy\nisb" ::: "memory");
++		add_saved_state_pc(state, 4);
++		return true;
++	}
++	if (insn == 0xd500405fu || insn == 0xd500403fu) {
++		uint32_t cpsr = get_saved_state_cpsr(state);
++		bool z = ((cpsr >> 30) & 1u) != 0u;
++		bool c = ((cpsr >> 29) & 1u) != 0u;
++		bool v = ((cpsr >> 28) & 1u) != 0u;
++		uint32_t nzcv;
++		if (insn == 0xd500405fu) {
++			nzcv = ((uint32_t)(z || v) << 30) | ((uint32_t)(c && !v) << 29);
++		} else {
++			nzcv = ((uint32_t)(!c && !z) << 31) | ((uint32_t)(z && c) << 30) |
++			    ((uint32_t)(c || z) << 29) | ((uint32_t)(!c && z) << 28);
++		}
++		set_saved_state_cpsr(state, (cpsr & ~0xf0000000u) | nzcv);
++		add_saved_state_pc(state, 4);
++		return true;
++	}
 +	return false;
 +}
 +
  /*
   * Uncategorized exceptions are a catch-all for general execution errors.
   * ARM64_TODO: For now, we assume this is for undefined instruction exceptions.
-@@ -1252,11 +1616,30 @@ handle_uncategorized(arm_saved_state_t *state)
+@@ -1252,11 +1638,30 @@ handle_uncategorized(arm_saved_state_t *state)
  			current_thread()->machine.kpcb = NULL;
  			(void) ml_set_interrupts_enabled(interrupt_state);
  			return;
 +		} else if ((instr & 0xfe000000u) == 0xce000000u &&
 +		    arm64_emulate_sha3_el1(state, instr)) {
 +			return;
-+		} else if (arm64_emulate_dit(state, instr)) {
++		} else if (arm64_emulate_sys_ext(state, instr)) {
 +			return;
  		} else {
  			panic("Undefined kernel instruction: pc=%p instr=%x", (void*)get_saved_state_pc(state), instr);
@@ -416,7 +438,7 @@ index 93be76d..1b1534b 100644
 +	    arm64_emulate_frintts(state, instr)) {
 +		return;
 +	}
-+	if (arm64_emulate_dit(state, instr)) {
++	if (arm64_emulate_sys_ext(state, instr)) {
 +		return;
 +	}
 +
