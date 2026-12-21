@@ -1,0 +1,52 @@
+Expose macOS 27 sysctl names missing from xnu-12377.121.6:
+- security.mac.lockdown_mode_state_public (bsd/kern/lockdown_mode.c):
+  launchd calls os_lockdown_mode_enabled() right after "Early boot complete"
+  and crashes (SIGABRT 2/0x6) if this sysctl returns ENOENT.
+- kern.prng.user_reseed_count (bsd/dev/random/randomdev.c):
+  prng_seedctl reads this counter and exits non-zero when absent.
+
+diff --git a/bsd/kern/lockdown_mode.c b/bsd/kern/lockdown_mode.c
+--- a/bsd/kern/lockdown_mode.c
++++ b/bsd/kern/lockdown_mode.c
+@@ -40,5 +40,6 @@ int lockdown_mode_state = 0;
+ SYSCTL_DECL(_security_mac);
+ SYSCTL_INT(_security_mac, OID_AUTO, lockdown_mode_state, CTLFLAG_RD | CTLFLAG_LOCKED, &lockdown_mode_state, 0, "Lockdown Mode state");
++SYSCTL_INT(_security_mac, OID_AUTO, lockdown_mode_state_public, CTLFLAG_RD | CTLFLAG_LOCKED, &lockdown_mode_state, 0, "Public Lockdown Mode state");
+ 
+ __startup_func
+ void
+diff --git a/bsd/dev/random/randomdev.c b/bsd/dev/random/randomdev.c
+--- a/bsd/dev/random/randomdev.c
++++ b/bsd/dev/random/randomdev.c
+@@ -40,6 +40,7 @@
+ #include <kern/clock.h>
+ #include <sys/time.h>
+ #include <sys/malloc.h>
++#include <sys/sysctl.h>
+ #include <sys/sysproto.h>
+ #include <sys/uio_internal.h>
+ 
+@@ -54,6 +55,10 @@
+ #define RANDOM_MINOR   0
+ #define URANDOM_MINOR  1
+ 
++static uint32_t prng_user_reseed_count = 0;
++SYSCTL_NODE(_kern, OID_AUTO, prng, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "PRNG");
++SYSCTL_UINT(_kern_prng, OID_AUTO, user_reseed_count, CTLFLAG_RD | CTLFLAG_LOCKED, &prng_user_reseed_count, 0, "User PRNG reseed count");
++
+ d_ioctl_t       random_ioctl;
+ 
+ static int
+@@ -196,8 +201,12 @@ random_write(dev_t dev, struct uio *uio, __unused int ioflag)
+ 		retCode = write_random(rdBuffer, (u_int)bytesToInput);
+ 		if (retCode != 0) {
+ 			break;
+ 		}
+ 	}
+ 
++	if (retCode == 0) {
++		__atomic_fetch_add(&prng_user_reseed_count, 1U, __ATOMIC_RELAXED);
++	}
++
+ 	return retCode;
+ }
