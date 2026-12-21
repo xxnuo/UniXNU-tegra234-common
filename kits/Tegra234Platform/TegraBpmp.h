@@ -91,6 +91,7 @@ typedef struct tegra_bpmp_diag {
 	uint32_t rx_state;
 	uint32_t rx_r_count;
 	uint32_t synced;
+	int32_t last_bpmp_err;
 } tegra_bpmp_diag_t;
 
 typedef struct tegra_bpmp {
@@ -104,6 +105,7 @@ typedef struct tegra_bpmp {
 	uint32_t tx_pos;
 	uint32_t rx_pos;
 	uint32_t synced;
+	int32_t last_bpmp_err;
 	tegra_bpmp_delay_us_fn delay_us;
 	void *delay_arg;
 } tegra_bpmp_t;

@@ -179,6 +179,7 @@ tegra_bpmp_snapshot(const tegra_bpmp_t *ctx, tegra_bpmp_diag_t *out)
 	out->hsp_dimensioning = ctx->hsp_dimensioning;
 	out->db_offset = ctx->db_offset;
 	out->synced = ctx->synced;
+	out->last_bpmp_err = ctx->last_bpmp_err;
 	if (ctx->db_regs != NULL) {
 		out->db_enable = ctx->db_regs[TEGRA_HSP_DB_ENABLE / 4U];
 		out->db_raw = ctx->db_regs[TEGRA_HSP_DB_RAW / 4U];
@@ -237,6 +238,7 @@ tegra_bpmp_init(
 	ctx->tx_pos = 0U;
 	ctx->rx_pos = 0U;
 	ctx->synced = 0U;
+	ctx->last_bpmp_err = 0;
 	ctx->delay_us = delay_us;
 	ctx->delay_arg = delay_arg;
 	return 0;
@@ -320,6 +322,7 @@ tegra_bpmp_transfer(
 	if ((tx_len > 0U && tx_data == NULL) || (rx_len > 0U && rx_data == NULL)) {
 		return TEGRA_BPMP_ERR_ARG;
 	}
+	ctx->last_bpmp_err = 0;
 	if (timeout_us == 0U) {
 		timeout_us = BPMP_DEFAULT_TIMEOUT_US;
 	}
@@ -391,6 +394,7 @@ tegra_bpmp_transfer(
 	bpmp_write32(ctx->rx_queue, IVC_RX_COUNT_OFF, r + 1U);
 	bpmp_dsb_sy();
 
+	ctx->last_bpmp_err = resp.err;
 	if (bpmp_err != NULL) {
 		*bpmp_err = resp.err;
 	}
