@@ -5,10 +5,14 @@
 
 #include <string.h>
 
+// struct tegra_ivc_header (drivers/firmware/tegra/ivc.c):
+//   tx.count @ +0x00, tx.state @ +0x04, padded to 64 B
+//   rx.count @ +0x40 (no rx.state field), padded to 64 B
+//   frame 0  @ +0x80
+// Local state is tx_queue + 0x04; peer (BPMP) state is rx_queue + 0x04.
 #define IVC_TX_COUNT_OFF        0x00U
 #define IVC_TX_STATE_OFF        0x04U
 #define IVC_RX_COUNT_OFF        0x40U
-#define IVC_RX_STATE_OFF        0x44U
 #define IVC_DATA_OFF            0x80U
 
 #define BPMP_DEFAULT_TIMEOUT_US 500000U
@@ -140,27 +144,56 @@ bpmp_ring_doorbell(const tegra_bpmp_t *ctx)
 static inline uint32_t
 bpmp_ivc_tx_free(const tegra_bpmp_t *ctx)
 {
-	uint32_t w = bpmp_read32(ctx->tx_queue, IVC_TX_COUNT_OFF);
-	uint32_t r = bpmp_read32(ctx->tx_queue, IVC_RX_COUNT_OFF);
 	uint32_t st_tx = bpmp_read32(ctx->tx_queue, IVC_TX_STATE_OFF);
-	uint32_t st_rx = bpmp_read32(ctx->tx_queue, IVC_RX_STATE_OFF);
-	if (st_tx != TEGRA_IVC_STATE_ESTABLISHED || st_rx != TEGRA_IVC_STATE_ESTABLISHED) {
+	if (st_tx != TEGRA_IVC_STATE_ESTABLISHED) {
 		return 0U;
 	}
+	uint32_t w = bpmp_read32(ctx->tx_queue, IVC_TX_COUNT_OFF);
+	uint32_t r = bpmp_read32(ctx->tx_queue, IVC_RX_COUNT_OFF);
 	return (uint32_t)(w - r) < 1U ? 1U : 0U;
 }
 
 static inline uint32_t
 bpmp_ivc_rx_ready(const tegra_bpmp_t *ctx)
 {
-	uint32_t w = bpmp_read32(ctx->rx_queue, IVC_TX_COUNT_OFF);
-	uint32_t r = bpmp_read32(ctx->rx_queue, IVC_RX_COUNT_OFF);
-	uint32_t st_tx = bpmp_read32(ctx->rx_queue, IVC_TX_STATE_OFF);
-	uint32_t st_rx = bpmp_read32(ctx->rx_queue, IVC_RX_STATE_OFF);
-	if (st_tx != TEGRA_IVC_STATE_ESTABLISHED || st_rx != TEGRA_IVC_STATE_ESTABLISHED) {
+	uint32_t st_tx = bpmp_read32(ctx->tx_queue, IVC_TX_STATE_OFF);
+	if (st_tx != TEGRA_IVC_STATE_ESTABLISHED) {
 		return 0U;
 	}
-	return (uint32_t)(w - r) >= 1U ? 1U : 0U;
+	uint32_t w = bpmp_read32(ctx->rx_queue, IVC_TX_COUNT_OFF);
+	uint32_t r = bpmp_read32(ctx->rx_queue, IVC_RX_COUNT_OFF);
+	uint32_t avail = (uint32_t)(w - r);
+	return (avail >= 1U && avail <= 1U) ? 1U : 0U;
+}
+
+void
+tegra_bpmp_snapshot(const tegra_bpmp_t *ctx, tegra_bpmp_diag_t *out)
+{
+	if (out == NULL) {
+		return;
+	}
+	memset(out, 0, sizeof(*out));
+	if (ctx == NULL) {
+		return;
+	}
+	out->hsp_dimensioning = ctx->hsp_dimensioning;
+	out->db_offset = ctx->db_offset;
+	out->synced = ctx->synced;
+	if (ctx->db_regs != NULL) {
+		out->db_enable = ctx->db_regs[TEGRA_HSP_DB_ENABLE / 4U];
+		out->db_raw = ctx->db_regs[TEGRA_HSP_DB_RAW / 4U];
+		out->db_pending = ctx->db_regs[TEGRA_HSP_DB_PENDING / 4U];
+	}
+	if (ctx->tx_queue != NULL) {
+		out->tx_w_count = bpmp_read32(ctx->tx_queue, IVC_TX_COUNT_OFF);
+		out->tx_state = bpmp_read32(ctx->tx_queue, IVC_TX_STATE_OFF);
+		out->tx_r_count = bpmp_read32(ctx->tx_queue, IVC_RX_COUNT_OFF);
+	}
+	if (ctx->rx_queue != NULL) {
+		out->rx_w_count = bpmp_read32(ctx->rx_queue, IVC_TX_COUNT_OFF);
+		out->rx_state = bpmp_read32(ctx->rx_queue, IVC_TX_STATE_OFF);
+		out->rx_r_count = bpmp_read32(ctx->rx_queue, IVC_RX_COUNT_OFF);
+	}
 }
 
 int
@@ -203,6 +236,7 @@ tegra_bpmp_init(
 	ctx->rx_queue = shmem_rx_base + ch_off;
 	ctx->tx_pos = 0U;
 	ctx->rx_pos = 0U;
+	ctx->synced = 0U;
 	ctx->delay_us = delay_us;
 	ctx->delay_arg = delay_arg;
 	return 0;
@@ -211,43 +245,54 @@ tegra_bpmp_init(
 int
 tegra_bpmp_channel_sync(tegra_bpmp_t *ctx, uint32_t timeout_us)
 {
-	if (ctx == NULL || ctx->tx_queue == NULL || ctx->rx_queue == NULL) {
+	if (ctx == NULL || ctx->tx_queue == NULL || ctx->rx_queue == NULL || ctx->db_regs == NULL) {
 		return TEGRA_BPMP_ERR_ARG;
 	}
-	uint32_t tx_state = bpmp_read32(ctx->tx_queue, IVC_TX_STATE_OFF);
-	uint32_t rx_state = bpmp_read32(ctx->rx_queue, IVC_RX_STATE_OFF);
-	if (tx_state == TEGRA_IVC_STATE_ESTABLISHED && rx_state == TEGRA_IVC_STATE_ESTABLISHED) {
-		return 0;
+	if (timeout_us == 0U) {
+		timeout_us = BPMP_DEFAULT_TIMEOUT_US;
 	}
 
-	// Follow drivers/firmware/tegra/ivc.c reset/sync handshake.
+	// Follow drivers/firmware/tegra/ivc.c tegra_ivc_reset() + tegra_ivc_notified().
 	uint32_t budget = timeout_us / BPMP_POLL_STEP_US;
 	if (budget == 0U) {
 		budget = 1U;
 	}
+	ctx->synced = 0U;
 	bpmp_write32(ctx->tx_queue, IVC_TX_STATE_OFF, TEGRA_IVC_STATE_SYNC);
-	bpmp_write32(ctx->tx_queue, IVC_TX_COUNT_OFF, 0U);
-	bpmp_write32(ctx->rx_queue, IVC_RX_STATE_OFF, TEGRA_IVC_STATE_SYNC);
-	bpmp_write32(ctx->rx_queue, IVC_RX_COUNT_OFF, 0U);
 	bpmp_ring_doorbell(ctx);
 
 	for (uint32_t i = 0U; i < budget; i++) {
 		bpmp_dmb_sy();
-		uint32_t peer_rx = bpmp_read32(ctx->tx_queue, IVC_RX_STATE_OFF);
-		uint32_t peer_tx = bpmp_read32(ctx->rx_queue, IVC_TX_STATE_OFF);
-		if (peer_rx == TEGRA_IVC_STATE_ACK && peer_tx == TEGRA_IVC_STATE_ESTABLISHED) {
-			bpmp_write32(ctx->tx_queue, IVC_TX_STATE_OFF, TEGRA_IVC_STATE_ESTABLISHED);
-			bpmp_write32(ctx->rx_queue, IVC_RX_STATE_OFF, TEGRA_IVC_STATE_ESTABLISHED);
+		uint32_t rx_state = bpmp_read32(ctx->rx_queue, IVC_TX_STATE_OFF);
+		uint32_t tx_state = bpmp_read32(ctx->tx_queue, IVC_TX_STATE_OFF);
+		if (rx_state == TEGRA_IVC_STATE_SYNC) {
+			bpmp_dmb_sy();
+			bpmp_write32(ctx->tx_queue, IVC_TX_COUNT_OFF, 0U);
+			bpmp_write32(ctx->rx_queue, IVC_RX_COUNT_OFF, 0U);
+			ctx->tx_pos = 0U;
+			ctx->rx_pos = 0U;
+			bpmp_dmb_sy();
+			bpmp_write32(ctx->tx_queue, IVC_TX_STATE_OFF, TEGRA_IVC_STATE_ACK);
 			bpmp_ring_doorbell(ctx);
+		} else if (tx_state == TEGRA_IVC_STATE_SYNC && rx_state == TEGRA_IVC_STATE_ACK) {
+			bpmp_dmb_sy();
+			bpmp_write32(ctx->tx_queue, IVC_TX_COUNT_OFF, 0U);
+			bpmp_write32(ctx->rx_queue, IVC_RX_COUNT_OFF, 0U);
+			ctx->tx_pos = 0U;
+			ctx->rx_pos = 0U;
+			bpmp_dmb_sy();
+			bpmp_write32(ctx->tx_queue, IVC_TX_STATE_OFF, TEGRA_IVC_STATE_ESTABLISHED);
+			bpmp_ring_doorbell(ctx);
+			ctx->synced = 1U;
 			return 0;
-		}
-		if (peer_tx == TEGRA_IVC_STATE_SYNC) {
-			bpmp_write32(ctx->rx_queue, IVC_RX_STATE_OFF, TEGRA_IVC_STATE_ACK);
-			bpmp_ring_doorbell(ctx);
-		}
-		if (peer_rx == TEGRA_IVC_STATE_ESTABLISHED && peer_tx == TEGRA_IVC_STATE_ESTABLISHED) {
+		} else if (tx_state == TEGRA_IVC_STATE_ACK) {
+			bpmp_dmb_sy();
 			bpmp_write32(ctx->tx_queue, IVC_TX_STATE_OFF, TEGRA_IVC_STATE_ESTABLISHED);
-			bpmp_write32(ctx->rx_queue, IVC_RX_STATE_OFF, TEGRA_IVC_STATE_ESTABLISHED);
+			bpmp_ring_doorbell(ctx);
+			ctx->synced = 1U;
+			return 0;
+		} else if (tx_state == TEGRA_IVC_STATE_ESTABLISHED) {
+			ctx->synced = 1U;
 			return 0;
 		}
 		bpmp_pause(ctx);
@@ -278,6 +323,12 @@ tegra_bpmp_transfer(
 	if (timeout_us == 0U) {
 		timeout_us = BPMP_DEFAULT_TIMEOUT_US;
 	}
+	if (ctx->synced == 0U) {
+		int src = tegra_bpmp_channel_sync(ctx, timeout_us);
+		if (src != 0) {
+			return src;
+		}
+	}
 
 	uint32_t budget = timeout_us / BPMP_POLL_STEP_US;
 	if (budget == 0U) {
@@ -298,10 +349,11 @@ tegra_bpmp_transfer(
 	}
 
 	// Write request header + payload into TX frame slot 0.
+	// Polling cpu_tx channel matches Linux tegra_bpmp_transfer_atomic() (MSG_ACK only).
 	volatile uint8_t *tx_frame = ctx->tx_queue + IVC_DATA_OFF;
 	struct bpmp_mrq_request req;
 	req.mrq = mrq;
-	req.flags = BPMP_MAIL_DO_ACK | BPMP_MAIL_RING_DB;
+	req.flags = BPMP_MAIL_DO_ACK;
 	bpmp_zero_io(tx_frame, TEGRA234_BPMP_MSG_MIN_SZ);
 	bpmp_copy_to_io(tx_frame, &req, sizeof(req));
 	if (tx_len > 0U) {

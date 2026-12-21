@@ -78,6 +78,21 @@ extern "C" {
 
 typedef void (*tegra_bpmp_delay_us_fn)(void *arg, uint32_t us);
 
+typedef struct tegra_bpmp_diag {
+	uint32_t hsp_dimensioning;
+	uint32_t db_offset;
+	uint32_t db_enable;
+	uint32_t db_raw;
+	uint32_t db_pending;
+	uint32_t tx_w_count;
+	uint32_t tx_state;
+	uint32_t tx_r_count;
+	uint32_t rx_w_count;
+	uint32_t rx_state;
+	uint32_t rx_r_count;
+	uint32_t synced;
+} tegra_bpmp_diag_t;
+
 typedef struct tegra_bpmp {
 	volatile uint8_t *hsp_base;
 	size_t hsp_size;
@@ -88,6 +103,7 @@ typedef struct tegra_bpmp {
 	volatile uint8_t *rx_queue;
 	uint32_t tx_pos;
 	uint32_t rx_pos;
+	uint32_t synced;
 	tegra_bpmp_delay_us_fn delay_us;
 	void *delay_arg;
 } tegra_bpmp_t;
@@ -110,6 +126,7 @@ int tegra_bpmp_init(
 	void *delay_arg);
 
 int tegra_bpmp_channel_sync(tegra_bpmp_t *ctx, uint32_t timeout_us);
+void tegra_bpmp_snapshot(const tegra_bpmp_t *ctx, tegra_bpmp_diag_t *out);
 
 int tegra_bpmp_transfer(
 	tegra_bpmp_t *ctx,
