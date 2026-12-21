@@ -1,8 +1,20 @@
 Export unixnu_kernel_stack_shift from osfmk/kern/stack.c for XnuPrelink's
-reviewed AMFI _CEElementIterate binding (fileset-26C5035r-symbols.json).
-Initialized to 14 (16 KiB stack alignment) and updated in stack_init() to
+reviewed AMFI _CEElementIterate binding (fileset-26C5035r-symbols.json)
+and double KERNEL_STACK_MULTIPLIER from 1 to 2 (32 KiB = 0x8000 kernel
+stacks on 16 KiB pages to prevent overflow during GPU addon install).
+Initialized to 15 (32 KiB stack alignment) and updated in stack_init() to
 match roundup_pow2(kernel_stack_size) via flsll(stack_addr_mask).
 
+diff --git a/osfmk/mach/arm/vm_param.h b/osfmk/mach/arm/vm_param.h
+--- a/osfmk/mach/arm/vm_param.h
++++ b/osfmk/mach/arm/vm_param.h
+@@ -378,5 +378,5 @@
+ #ifndef KERNEL_STACK_MULTIPLIER
+-#define KERNEL_STACK_MULTIPLIER (1)
++#define KERNEL_STACK_MULTIPLIER (2)
+ #endif /* KERNEL_STACK_MULTIPLIER */
+ # define KERNEL_STACK_SIZE      (4*4096*KERNEL_STACK_MULTIPLIER)
+ #endif /* XNU_KERNEL_PRIVATE */
 diff --git a/osfmk/kern/stack.c b/osfmk/kern/stack.c
 --- a/osfmk/kern/stack.c
 +++ b/osfmk/kern/stack.c
@@ -11,7 +23,7 @@ diff --git a/osfmk/kern/stack.c b/osfmk/kern/stack.c
  SECURITY_READ_ONLY_LATE(vm_offset_t)         kernel_stack_mask;
  vm_offset_t                                  kernel_stack_depth_max;
 +extern int                                   unixnu_kernel_stack_shift;
-+SECURITY_READ_ONLY_LATE(int)                 unixnu_kernel_stack_shift = 14;
++SECURITY_READ_ONLY_LATE(int)                 unixnu_kernel_stack_shift = 15;
  
  struct stack_cache {
  	vm_offset_t     free;
