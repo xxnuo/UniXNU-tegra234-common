@@ -145,6 +145,18 @@
 			status = "okay";
 		};
 
+		// Tegra234 NVDisplay MMIO window exported as /arm-io/gpu with
+		// compatible "paravirtualizedgraphics,gpu" so macOS 27
+		// IOMobileFramebuffer.framework (iomfb_populate_all_display_infos)
+		// enumerates AppleParavirtGPU -> AppleParavirtDisplay (OrinDisplay),
+		// and TegraSourceStorage attaches XnuCpuMetalAccelerator to /arm-io/gpu.
+		gpu: display@13800000 {
+			unixnu,adt-name = "gpu";
+			compatible = "paravirtualizedgraphics,gpu";
+			reg = <0x0 0x13800000 0x0 0x10000>;
+			status = "okay";
+		};
+
 		// PCIe 0004:01:00.0 NVMe BAR0 (WD Blue SN580 500GB, 15b7:5041).
 		nvme0: nvme@2428000000 {
 			unixnu,adt-name = "nvme";
