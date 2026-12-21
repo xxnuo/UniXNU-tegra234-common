@@ -162,8 +162,11 @@
 			status = "okay";
 		};
 
-		// NVIDIA GA10B (Ampere SM87) integrated GPU MMIO regions,
-		// GIC SPI interrupts (0x44, 0x46, 0x47, 0x43).
+		// NVIDIA GA10B (Ampere SM87) integrated GPU MMIO regions.
+		// Omit interrupts/interrupt-names (devicetree.py emits no AAPL,phandle,
+		// so IODTMapInterrupts would pass a NULL parent); drivers attach GICv3
+		// SPIs 0x44, 0x46, 0x47, 0x43 via armcpu_spi_attach(32 + spi) ->
+		// INTID 100, 102, 103, 99.
 		// BPMP IDs (not exported in ADT): PD=0x23, reset=0x13,
 		// clocks sysclk=0x130, gpc0clk=0x29, gpc1clk=0xec.
 		// Official nv-tegra tegra234-soc-overlay.dtsi:383 sets dma-coherent and omits iommus.
@@ -173,8 +176,6 @@
 			reg = <0x0 0x17000000 0x0 0x1000000>,
 			      <0x0 0x18000000 0x0 0x1000000>,
 			      <0x0 0x03b41000 0x0 0x1000>;
-			interrupts = <0 0x44 4>, <0 0x46 4>, <0 0x47 4>, <0 0x43 4>;
-			interrupt-names = "stall0", "stall1", "stall2", "nonstall";
 			dma-coherent;
 			status = "okay";
 		};
