@@ -31,7 +31,7 @@ diff --git a/bsd/dev/random/randomdev.c b/bsd/dev/random/randomdev.c
  #define URANDOM_MINOR  1
  
 +static uint32_t prng_user_reseed_count = 0;
-+SYSCTL_NODE(_kern, OID_AUTO, prng, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "PRNG");
++SYSCTL_DECL(_kern_prng);
 +SYSCTL_UINT(_kern_prng, OID_AUTO, user_reseed_count, CTLFLAG_RD | CTLFLAG_LOCKED, &prng_user_reseed_count, 0, "User PRNG reseed count");
 +
  d_ioctl_t       random_ioctl;
