@@ -26,18 +26,33 @@ diff --git a/bsd/dev/random/randomdev.c b/bsd/dev/random/randomdev.c
  #include <sys/sysproto.h>
  #include <sys/uio_internal.h>
  
-@@ -54,6 +55,10 @@
+@@ -54,6 +55,25 @@
  #define RANDOM_MINOR   0
  #define URANDOM_MINOR  1
  
 +static uint32_t prng_user_reseed_count = 0;
++static uint32_t prng_sysctl_registered = 0;
 +SYSCTL_DECL(_kern_prng);
-+SYSCTL_UINT(_kern_prng, OID_AUTO, user_reseed_count, CTLFLAG_RD | CTLFLAG_LOCKED, &prng_user_reseed_count, 0, "User PRNG reseed count");
++SYSCTL_OID_MANUAL(_kern_prng, OID_AUTO, user_reseed_count,
++    CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_NOAUTO,
++    &prng_user_reseed_count, 0, sysctl_handle_int, "IU",
++    "User PRNG reseed count");
++
++void orin_register_prng_sysctl(void);
++void
++orin_register_prng_sysctl(void)
++{
++	uint32_t expected = 0;
++	if (__atomic_compare_exchange_n(&prng_sysctl_registered, &expected, 1U, false,
++	    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
++		sysctl_register_oid(&sysctl__kern_prng_user_reseed_count);
++	}
++}
 +
  d_ioctl_t       random_ioctl;
  
  static int
-@@ -196,8 +201,12 @@ random_write(dev_t dev, struct uio *uio, __unused int ioflag)
+@@ -196,8 +216,12 @@ random_write(dev_t dev, struct uio *uio, __unused int ioflag)
  		retCode = write_random(rdBuffer, (u_int)bytesToInput);
  		if (retCode != 0) {
  			break;
