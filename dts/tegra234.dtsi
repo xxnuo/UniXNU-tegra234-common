@@ -145,15 +145,37 @@
 			status = "okay";
 		};
 
-		// Tegra234 NVDisplay MMIO window exported as /arm-io/gpu with
-		// compatible "paravirtualizedgraphics,gpu" so macOS 27
-		// IOMobileFramebuffer.framework (iomfb_populate_all_display_infos)
-		// enumerates AppleParavirtGPU -> AppleParavirtDisplay (OrinDisplay),
-		// and TegraSourceStorage attaches XnuCpuMetalAccelerator to /arm-io/gpu.
-		gpu: display@13800000 {
-			unixnu,adt-name = "gpu";
-			compatible = "paravirtualizedgraphics,gpu";
-			reg = <0x0 0x13800000 0x0 0x10000>;
+		// Tegra234 top-level HSP (doorbells and shared mailboxes for BPMP IPC).
+		hsp_top0: hsp@3c00000 {
+			unixnu,adt-name = "hsp-top0";
+			compatible = "nvidia,tegra234-hsp";
+			reg = <0x0 0x03c00000 0x0 0xa0000>;
+			status = "okay";
+		};
+
+		// BPMP IVC shared SRAM: cpu-bpmp-tx (0x40070000+0x1000) and
+		// cpu-bpmp-rx (0x40071000+0x1000).
+		bpmp_shmem: sram@40070000 {
+			unixnu,adt-name = "bpmp-shmem";
+			compatible = "nvidia,tegra234-bpmp-shmem";
+			reg = <0x0 0x40070000 0x0 0x2000>;
+			status = "okay";
+		};
+
+		// NVIDIA GA10B (Ampere SM87) integrated GPU MMIO regions,
+		// GIC SPI interrupts (0x44, 0x46, 0x47, 0x43).
+		// BPMP IDs (not exported in ADT): PD=0x23, reset=0x13,
+		// clocks sysclk=0x130, gpc0clk=0x29, gpc1clk=0xec.
+		// Note: live Orin DT omits dma-coherent on gpu@17000000.
+		ga10b: gpu@17000000 {
+			unixnu,adt-name = "ga10b";
+			compatible = "nvidia,ga10b";
+			reg = <0x0 0x17000000 0x0 0x1000000>,
+			      <0x0 0x18000000 0x0 0x1000000>,
+			      <0x0 0x03b41000 0x0 0x1000>;
+			interrupts = <0 0x44 4>, <0 0x46 4>, <0 0x47 4>, <0 0x43 4>;
+			interrupt-names = "stall0", "stall1", "stall2", "nonstall";
+			dma-coherent;
 			status = "okay";
 		};
 

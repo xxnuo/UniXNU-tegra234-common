@@ -1,0 +1,47 @@
+From: UniXNU-tegra234-common
+Subject: [PATCH] console: keep cons_ops_index mutable and clear console_mirror on serial switch
+
+When GopFramebuffer (NativeLegacyDisplay::handOffConsole) calls
+PE_initialize_console(nullptr, kPEDisableScreen) after __DATA_CONST
+lockdown, switch_to_serial_console() writes cons_ops_index and faults
+with esr=0x9600004f (write permission fault in kernel static region).
+
+Make cons_ops_index mutable on arm64 as well and clear console_mirror
+when switching to serial so vc-text=1 stops mirroring onto the
+framebuffer once WindowServer takes over.
+
+Note: depends on os:macos-verbose-text-console.patch (defines
+console_mirror and matches SECURITY_READ_ONLY_LATE(uint32_t)
+cons_ops_index as leading context), so devices must list this patch
+after macos-verbose-text-console.patch in device:patches/xnu/series.
+---
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+index 11d9eb4..376ba68 100644
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -134,7 +134,7 @@ SECURITY_READ_ONLY_EARLY(uint32_t) nconsops = (sizeof cons_ops / sizeof cons_ops
+ #if __x86_64__
+ uint32_t cons_ops_index = VC_CONS_OPS;
+ #else
+-SECURITY_READ_ONLY_LATE(uint32_t) cons_ops_index = VC_CONS_OPS;
++uint32_t cons_ops_index = VC_CONS_OPS;
+ #endif
+ 
+ /* UniXNU virt boards (vc-text=1): also write each console character to the other console. */
+diff --git a/osfmk/console/serial_general.c b/osfmk/console/serial_general.c
+index b1ca47a..8c629f3 100644
+--- a/osfmk/console/serial_general.c
++++ b/osfmk/console/serial_general.c
+@@ -114,10 +114,12 @@ int
+ switch_to_serial_console(void)
+ {
+ 	extern bool serial_console_enabled;
++	extern bool console_mirror;
+ 	int old_cons_ops = cons_ops_index;
+ 
+ 	if (serial_console_enabled) {
+ 		cons_ops_index = SERIAL_CONS_OPS;
++		console_mirror = false;
+ 	}
+ 
+ 	return old_cons_ops;

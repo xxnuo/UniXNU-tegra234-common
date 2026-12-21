@@ -10,4 +10,7 @@
 0009-arm64-kernel-stack-shift.patch
 0010-arm64-clean-poc-smp-boot-state.patch
 0011-bsd-darwin26-lockdown-and-prng-sysctls.patch
-0012-bsd-vm-allow-lavapipe-jit.patch
+# 0012-console-mutable-ops-index.patch depends on os:macos-verbose-text-console.patch
+# (which checks SECURITY_READ_ONLY_LATE(uint32_t) cons_ops_index as context and defines
+# console_mirror), so devices reference it after macos-verbose-text-console.patch in
+# device:patches/xnu/series as soc:patches/xnu-12377/0012-console-mutable-ops-index.patch.
