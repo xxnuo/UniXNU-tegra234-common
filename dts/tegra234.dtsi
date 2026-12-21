@@ -166,7 +166,7 @@
 		// GIC SPI interrupts (0x44, 0x46, 0x47, 0x43).
 		// BPMP IDs (not exported in ADT): PD=0x23, reset=0x13,
 		// clocks sysclk=0x130, gpc0clk=0x29, gpc1clk=0xec.
-		// Note: live Orin DT omits dma-coherent on gpu@17000000.
+		// Official nv-tegra tegra234-soc-overlay.dtsi:383 sets dma-coherent and omits iommus.
 		ga10b: gpu@17000000 {
 			unixnu,adt-name = "ga10b";
 			compatible = "nvidia,ga10b";
