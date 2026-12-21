@@ -10,3 +10,4 @@
 0009-arm64-kernel-stack-shift.patch
 0010-arm64-clean-poc-smp-boot-state.patch
 0011-bsd-darwin26-lockdown-and-prng-sysctls.patch
+0012-bsd-vm-allow-lavapipe-jit.patch

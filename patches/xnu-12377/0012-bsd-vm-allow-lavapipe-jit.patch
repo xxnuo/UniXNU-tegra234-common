@@ -1,0 +1,138 @@
+From: UniXNU-tegra234-common
+Subject: [PATCH] bsd,vm: allow anonymous RX JIT mappings behind allow-lvp-jit=1
+
+Mesa lavapipe uses LLVM MCJIT (SectionMemoryManager), which maps anonymous
+private RW memory without MAP_JIT, emits code, transitions to RX via
+mprotect(), invalidates I-cache, and executes unsigned pages. WindowServer
+hits Sandbox deny(1) dynamic-code-generation when loading XnuCpuMetal.bundle.
+
+Add boot-arg-gated orin_allow_lvp_jit() ("allow-lvp-jit=1") in
+osfmk/vm/vm_map.c to bypass MAC anonymous/mprotect exec denials, allow
+multiple JIT/new exec mappings, and mark private internal executable fault
+entries cs_bypass without mutating used_for_jit.
+---
+diff --git a/bsd/kern/kern_mman.c b/bsd/kern/kern_mman.c
+index 32d27c9..b2eff98 100644
+--- a/bsd/kern/kern_mman.c
++++ b/bsd/kern/kern_mman.c
+@@ -136,6 +136,8 @@
+ #endif
+ #include <os/overflow.h>
+ 
++extern bool orin_allow_lvp_jit(void);
++
+ /*
+  * this function implements the same logic as dyld's "dyld_fall_2020_os_versions"
+  * from dyld_priv.h. Basically, we attempt to draw the line of: "was this code
+@@ -487,8 +489,15 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
+ 		/*
+ 		 * Entitlement check.
+ 		 */
+-		error = mac_proc_check_map_anon(p, current_cached_proc_cred(p),
+-		    user_addr, user_size, prot, flags, &maxprot);
++		if (orin_allow_lvp_jit() && ((flags & MAP_JIT) || (prot & VM_PROT_EXECUTE))) {
++			error = 0;
++		} else {
++			error = mac_proc_check_map_anon(p, current_cached_proc_cred(p),
++			    user_addr, user_size, prot, flags, &maxprot);
++			if (error == 0 && orin_allow_lvp_jit() && !(flags & MAP_SHARED)) {
++				maxprot |= VM_PROT_EXECUTE;
++			}
++		}
+ 		if (error) {
+ 			return EINVAL;
+ 		}
+@@ -1249,8 +1258,12 @@ mprotect(__unused proc_t p, struct mprotect_args *uap, __unused int32_t *retval)
+ 	 * However, the MAC check may be used to prevent a process from,
+ 	 * e.g., making the stack executable.
+ 	 */
+-	error = mac_proc_check_mprotect(p, user_addr,
+-	    user_size, prot);
++	if (orin_allow_lvp_jit() && (prot & VM_PROT_EXECUTE)) {
++		error = 0;
++	} else {
++		error = mac_proc_check_mprotect(p, user_addr,
++		    user_size, prot);
++	}
+ 	if (error) {
+ 		return error;
+ 	}
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+index 79f983b..dfa9c99 100644
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -4771,6 +4771,9 @@ protection_failure:
+ 		fault_info->no_cache  = (*entry)->no_cache;
+ 		fault_info->io_sync = FALSE;
+ 		fault_info->cs_bypass = ((*entry)->used_for_jit ||
++		    (orin_allow_lvp_jit() && !(*entry)->is_sub_map && !(*entry)->is_shared &&
++		    ((*entry)->protection & VM_PROT_EXECUTE) &&
++		    (VME_OBJECT(*entry) == VM_OBJECT_NULL || VME_OBJECT(*entry)->internal)) ||
+ #if CODE_SIGNING_MONITOR
+ 		    (csm_address_space_exempt((*var_map)->pmap) == KERN_SUCCESS) ||
+ #endif
+diff --git a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
+index fd9e108..68f98b1 100644
+--- a/osfmk/vm/vm_map.c
++++ b/osfmk/vm/vm_map.c
+@@ -153,6 +153,22 @@
+ #include <libkern/coreanalytics/coreanalytics.h>
+ 
+ #include <os/hash.h>
++#include <pexpert/pexpert.h>
++
++/*
++ * Opt-in gate (boot-arg allow-lvp-jit=1) for Mesa lavapipe MCJIT
++ * anonymous RX mappings (mmap RW -> mprotect RX without MAP_JIT).
++ */
++bool
++orin_allow_lvp_jit(void)
++{
++	static int allow = -1;
++	if (__improbable(allow < 0)) {
++		uint32_t v = 0;
++		allow = (PE_parse_boot_argn("allow-lvp-jit", &v, sizeof(v)) && v != 0) ? 1 : 0;
++	}
++	return allow != 0;
++}
+ 
+ #if DEVELOPMENT || DEBUG
+ extern int proc_selfcsflags(void);
+@@ -3267,7 +3283,7 @@ vm_map_enter(
+ 	 * If the task has requested executable lockdown,
+ 	 * deny any new executable mapping.
+ 	 */
+-	if (map->map_disallow_new_exec == TRUE) {
++	if (map->map_disallow_new_exec == TRUE && !orin_allow_lvp_jit()) {
+ 		if (cur_protection & VM_PROT_EXECUTE) {
+ 			vmlp_api_end(VM_MAP_ENTER, KERN_PROTECTION_FAILURE);
+ 			return KERN_PROTECTION_FAILURE;
+@@ -5780,7 +5796,7 @@ vm_map_protect_preflight(
+ 	 * - adding executable protections OR
+ 	 * - adding write protections to an existing executable mapping.
+ 	 */
+-	if (map->map_disallow_new_exec == TRUE) {
++	if (map->map_disallow_new_exec == TRUE && !orin_allow_lvp_jit()) {
+ 		if ((new_prot & VM_PROT_ALLEXEC) ||
+ 		    ((entry->protection & VM_PROT_EXECUTE) && (new_prot & VM_PROT_WRITE))) {
+ 			return KERN_PROTECTION_FAILURE;
+diff --git a/osfmk/vm/vm_map_internal.h b/osfmk/vm/vm_map_internal.h
+index d798dff..24615ee 100644
+--- a/osfmk/vm/vm_map_internal.h
++++ b/osfmk/vm/vm_map_internal.h
+@@ -940,10 +940,15 @@ VM_MAP_POLICY_WX_STRIP_X(
+ 	return false;
+ }
+ 
++extern bool orin_allow_lvp_jit(void);
++
+ static inline bool
+ VM_MAP_POLICY_ALLOW_MULTIPLE_JIT(
+ 	vm_map_t map __unused)
+ {
++	if (orin_allow_lvp_jit()) {
++		return true;
++	}
+ 	if (VM_MAP_IS_ALIEN(map) || map->single_jit) {
+ 		return false;
+ 	}

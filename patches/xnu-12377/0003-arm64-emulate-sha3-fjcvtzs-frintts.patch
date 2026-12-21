@@ -1,5 +1,5 @@
 From: UniXNU-tegra234-common
-Subject: [PATCH] arm64: emulate FEAT_SHA3 (EL0/EL1), FJCVTZS, and FEAT_FRINTTS
+Subject: [PATCH] arm64: emulate FEAT_SHA3 (EL0/EL1), FJCVTZS, FEAT_FRINTTS, and FEAT_DIT
 
 Cortex-A78AE lacks hardware FEAT_SHA3, FEAT_JSCVT (FJCVTZS), and
 FEAT_FRINTTS (FRINT32/64{Z,X}). macOS 27.3 kernel kexts (FairPlayIOKit,
@@ -21,7 +21,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 index 93be76d..1b1534b 100644
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -1180,6 +1180,344 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+@@ -1180,6 +1180,370 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
  	}
  }
  
@@ -363,15 +363,43 @@ index 93be76d..1b1534b 100644
 +	return true;
 +}
 +
++/*
++ * emulate ARMv8.4 FEAT_DIT (MRS/MSR DIT) for EL0/EL1 on CPUs lacking FEAT_DIT
++ * (e.g. Cortex-A78AE). macOS 27.3 dyld timingsafe_enable_if_supported probes
++ * DIT unconditionally. Returns 0 on MRS and treats MSR DIT as a no-op.
++ */
++static __attribute__((noinline)) bool
++arm64_emulate_dit(arm_saved_state_t *state, uint32_t insn)
++{
++	if (!is_saved_state64(state)) {
++		return false;
++	}
++	if ((insn & 0xffffffe0u) == 0xd53b42a0u) {
++		unsigned rt = insn & 0x1fu;
++		if (rt < 31u) {
++			set_saved_state_reg(state, rt, 0ULL);
++		}
++		add_saved_state_pc(state, 4);
++		return true;
++	}
++	if ((insn & 0xfffff0ffu) == 0xd503405fu || (insn & 0xffffffe0u) == 0xd51b42a0u) {
++		add_saved_state_pc(state, 4);
++		return true;
++	}
++	return false;
++}
++
  /*
   * Uncategorized exceptions are a catch-all for general execution errors.
   * ARM64_TODO: For now, we assume this is for undefined instruction exceptions.
-@@ -1252,11 +1590,25 @@ handle_uncategorized(arm_saved_state_t *state)
+@@ -1252,11 +1616,30 @@ handle_uncategorized(arm_saved_state_t *state)
  			current_thread()->machine.kpcb = NULL;
  			(void) ml_set_interrupts_enabled(interrupt_state);
  			return;
 +		} else if ((instr & 0xfe000000u) == 0xce000000u &&
 +		    arm64_emulate_sha3_el1(state, instr)) {
++			return;
++		} else if (arm64_emulate_dit(state, instr)) {
 +			return;
  		} else {
  			panic("Undefined kernel instruction: pc=%p instr=%x", (void*)get_saved_state_pc(state), instr);
@@ -386,6 +414,9 @@ index 93be76d..1b1534b 100644
 +	}
 +	if ((((instr & 0xffbe7c00u) == 0x1e284000u) || ((instr & 0x9fbfec00u) == 0x0e21e800u)) &&
 +	    arm64_emulate_frintts(state, instr)) {
++		return;
++	}
++	if (arm64_emulate_dit(state, instr)) {
 +		return;
 +	}
 +
