@@ -26,33 +26,78 @@ diff --git a/bsd/dev/random/randomdev.c b/bsd/dev/random/randomdev.c
  #include <sys/sysproto.h>
  #include <sys/uio_internal.h>
  
-@@ -54,6 +55,25 @@
+@@ -54,6 +55,70 @@
  #define RANDOM_MINOR   0
  #define URANDOM_MINOR  1
  
-+static uint32_t prng_user_reseed_count = 0;
++static uint64_t prng_user_reseed_count = 0;
 +static uint32_t prng_sysctl_registered = 0;
++SYSCTL_DECL(_kern);
 +SYSCTL_DECL(_kern_prng);
++extern struct sysctl_oid sysctl__kern_prng;
 +SYSCTL_OID_MANUAL(_kern_prng, OID_AUTO, user_reseed_count,
-+    CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_NOAUTO,
-+    &prng_user_reseed_count, 0, sysctl_handle_int, "IU",
++    CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_NOAUTO,
++    &prng_user_reseed_count, 0, sysctl_handle_quad, "Q",
 +    "User PRNG reseed count");
++
++static struct sysctl_oid *
++orin_find_sysctl_child(struct sysctl_oid_list *list, const char *name)
++{
++	if (list == NULL || name == NULL) {
++		return NULL;
++	}
++	struct sysctl_oid *oidp;
++	SLIST_FOREACH(oidp, list, oid_link) {
++		if (oidp->oid_number == OID_MUTABLE_ANCHOR) {
++			if (oidp->oid_arg1 != NULL) {
++				struct sysctl_oid *found;
++				SLIST_FOREACH(found, (struct sysctl_oid_list *)oidp->oid_arg1, oid_link) {
++					if (found->oid_number != OID_MUTABLE_ANCHOR &&
++					    found->oid_name != NULL &&
++					    strcmp(found->oid_name, name) == 0) {
++						return found;
++					}
++				}
++			}
++			continue;
++		}
++		if (oidp->oid_name != NULL && strcmp(oidp->oid_name, name) == 0) {
++			return oidp;
++		}
++	}
++	return NULL;
++}
 +
 +void orin_register_prng_sysctl(void);
 +void
 +orin_register_prng_sysctl(void)
 +{
 +	uint32_t expected = 0;
-+	if (__atomic_compare_exchange_n(&prng_sysctl_registered, &expected, 1U, false,
++	if (!__atomic_compare_exchange_n(&prng_sysctl_registered, &expected, 1U, false,
 +	    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
++		return;
++	}
++	struct sysctl_oid *prng_oid = orin_find_sysctl_child(&sysctl__kern_children, "prng");
++	if (prng_oid != NULL && prng_oid->oid_arg1 != NULL) {
++		struct sysctl_oid_list *prng_list = (struct sysctl_oid_list *)prng_oid->oid_arg1;
++		if (orin_find_sysctl_child(prng_list, "user_reseed_count") == NULL) {
++			sysctl__kern_prng_user_reseed_count.oid_parent = prng_list;
++			sysctl_register_oid(&sysctl__kern_prng_user_reseed_count);
++		}
++	} else {
++		if (!(sysctl__kern_prng.oid_kind & CTLFLAG_PERMANENT)) {
++			sysctl_register_oid(&sysctl__kern_prng);
++		}
 +		sysctl_register_oid(&sysctl__kern_prng_user_reseed_count);
 +	}
++	printf("orin_register_prng_sysctl: attached user_reseed_count (existing_prng=%d)\n",
++	    prng_oid != NULL ? 1 : 0);
 +}
 +
  d_ioctl_t       random_ioctl;
  
  static int
-@@ -196,8 +216,12 @@ random_write(dev_t dev, struct uio *uio, __unused int ioflag)
+@@ -196,8 +261,12 @@ random_write(dev_t dev, struct uio *uio, __unused int ioflag)
  		retCode = write_random(rdBuffer, (u_int)bytesToInput);
  		if (retCode != 0) {
  			break;
@@ -60,7 +105,7 @@ diff --git a/bsd/dev/random/randomdev.c b/bsd/dev/random/randomdev.c
  	}
  
 +	if (retCode == 0) {
-+		__atomic_fetch_add(&prng_user_reseed_count, 1U, __ATOMIC_RELAXED);
++		__atomic_fetch_add(&prng_user_reseed_count, 1ULL, __ATOMIC_RELAXED);
 +	}
 +
  	return retCode;
