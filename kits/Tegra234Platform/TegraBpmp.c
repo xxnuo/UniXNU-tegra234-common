@@ -125,12 +125,33 @@ bpmp_zero_io(volatile uint8_t *dst, size_t len)
 	}
 }
 
+static volatile uint32_t g_bpmp_lock = 0U;
+
 static void
 bpmp_pause(const tegra_bpmp_t *ctx)
 {
-	if (ctx->delay_us != NULL) {
+	if (ctx != NULL && ctx->delay_us != NULL) {
 		ctx->delay_us(ctx->delay_arg, BPMP_POLL_STEP_US);
 	}
+#if defined(__aarch64__)
+	else {
+		__asm__ volatile("yield" ::: "memory");
+	}
+#endif
+}
+
+static void
+bpmp_lock(const tegra_bpmp_t *ctx)
+{
+	while (__atomic_exchange_n(&g_bpmp_lock, 1U, __ATOMIC_ACQUIRE) != 0U) {
+		bpmp_pause(ctx);
+	}
+}
+
+static void
+bpmp_unlock(void)
+{
+	__atomic_store_n(&g_bpmp_lock, 0U, __ATOMIC_RELEASE);
 }
 
 static inline void
@@ -244,12 +265,9 @@ tegra_bpmp_init(
 	return 0;
 }
 
-int
-tegra_bpmp_channel_sync(tegra_bpmp_t *ctx, uint32_t timeout_us)
+static int
+bpmp_channel_sync_unlocked(tegra_bpmp_t *ctx, uint32_t timeout_us)
 {
-	if (ctx == NULL || ctx->tx_queue == NULL || ctx->rx_queue == NULL || ctx->db_regs == NULL) {
-		return TEGRA_BPMP_ERR_ARG;
-	}
 	if (timeout_us == 0U) {
 		timeout_us = BPMP_DEFAULT_TIMEOUT_US;
 	}
@@ -303,6 +321,18 @@ tegra_bpmp_channel_sync(tegra_bpmp_t *ctx, uint32_t timeout_us)
 }
 
 int
+tegra_bpmp_channel_sync(tegra_bpmp_t *ctx, uint32_t timeout_us)
+{
+	if (ctx == NULL || ctx->tx_queue == NULL || ctx->rx_queue == NULL || ctx->db_regs == NULL) {
+		return TEGRA_BPMP_ERR_ARG;
+	}
+	bpmp_lock(ctx);
+	int rc = bpmp_channel_sync_unlocked(ctx, timeout_us);
+	bpmp_unlock();
+	return rc;
+}
+
+int
 tegra_bpmp_transfer(
 	tegra_bpmp_t *ctx,
 	uint32_t mrq,
@@ -326,10 +356,14 @@ tegra_bpmp_transfer(
 	if (timeout_us == 0U) {
 		timeout_us = BPMP_DEFAULT_TIMEOUT_US;
 	}
+
+	int rc = 0;
+	bpmp_lock(ctx);
+
 	if (ctx->synced == 0U) {
-		int src = tegra_bpmp_channel_sync(ctx, timeout_us);
-		if (src != 0) {
-			return src;
+		rc = bpmp_channel_sync_unlocked(ctx, timeout_us);
+		if (rc != 0) {
+			goto out;
 		}
 	}
 
@@ -348,7 +382,8 @@ tegra_bpmp_transfer(
 		bpmp_pause(ctx);
 	}
 	if (!ready) {
-		return TEGRA_BPMP_ERR_BUSY;
+		rc = TEGRA_BPMP_ERR_BUSY;
+		goto out;
 	}
 
 	// Write request header + payload into TX frame slot 0.
@@ -378,7 +413,8 @@ tegra_bpmp_transfer(
 		bpmp_pause(ctx);
 	}
 	if (!ready) {
-		return TEGRA_BPMP_ERR_TIMEOUT;
+		rc = TEGRA_BPMP_ERR_TIMEOUT;
+		goto out;
 	}
 
 	bpmp_dmb_sy();
@@ -398,7 +434,11 @@ tegra_bpmp_transfer(
 	if (bpmp_err != NULL) {
 		*bpmp_err = resp.err;
 	}
-	return resp.err == 0 ? 0 : TEGRA_BPMP_ERR_REMOTE;
+	rc = resp.err == 0 ? 0 : TEGRA_BPMP_ERR_REMOTE;
+
+out:
+	bpmp_unlock();
+	return rc;
 }
 
 int

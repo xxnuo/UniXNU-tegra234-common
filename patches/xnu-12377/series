@@ -14,3 +14,7 @@
 # (which checks SECURITY_READ_ONLY_LATE(uint32_t) cons_ops_index as context and defines
 # console_mirror), so devices reference it after macos-verbose-text-console.patch in
 # device:patches/xnu/series as soc:patches/xnu-12377/0012-console-mutable-ops-index.patch.
+# 0013-arm64-orin-60g-ram-vm-compressor.patch depends on os:macos-target-kernel.patch
+# and os:window-outside-memory-adoption.patch, so devices reference it after
+# window-outside-memory-adoption.patch in device:patches/xnu/series as
+# soc:patches/xnu-12377/0013-arm64-orin-60g-ram-vm-compressor.patch.
