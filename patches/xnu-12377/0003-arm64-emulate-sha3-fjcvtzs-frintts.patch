@@ -1,13 +1,14 @@
 From: UniXNU-tegra234-common
-Subject: [PATCH] arm64: emulate FEAT_SHA3 (EL0/EL1), FJCVTZS, FEAT_FRINTTS, FEAT_DIT, FEAT_SB, and FEAT_FlagM2
+Subject: [PATCH] arm64: emulate FEAT_SHA3/SHA512 (EL0/EL1), FJCVTZS, FEAT_FRINTTS, FEAT_DIT, FEAT_SB, FEAT_FlagM2, and FEAT_DPB2
 
-Cortex-A78AE lacks hardware FEAT_SHA3, FEAT_JSCVT (FJCVTZS), and
-FEAT_FRINTTS (FRINT32/64{Z,X}). macOS 27.3 kernel kexts (FairPlayIOKit,
+Cortex-A78AE lacks hardware FEAT_SHA3, FEAT_SHA512, FEAT_JSCVT (FJCVTZS),
+and FEAT_FRINTTS (FRINT32/64{Z,X}). macOS 27.3 kernel kexts (FairPlayIOKit,
 corecrypto, EndpointSecurity, IO80211Family, Libm) execute FEAT_SHA3
-unconditionally at EL1, and user space uses all three extensions. Emulate
-them in handle_uncategorized() using pure scalar GPR integer operations
-with noinline and register barriers so clang cannot emit the missing
-instructions into the kernel.
+unconditionally at EL1, and user space (including WebKit/libwebrtc BoringSSL
+sha512_block_data_order_hw) executes FEAT_SHA512 and the other extensions
+unconditionally. Emulate them in handle_uncategorized() using pure scalar GPR
+integer operations with noinline and register barriers so clang cannot emit
+the missing instructions into the kernel.
 
 On bare-metal XNU, SPILL_REGISTERS (osfmk/arm64/exception_asm.h) saves
 q0..q31, FPSR, and FPCR into context->ns.ns_64 on exception entry and
@@ -21,29 +22,80 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
 index 93be76d..1b1534b 100644
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -1180,6 +1180,392 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+@@ -1180,6 +1180,449 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
  	}
  }
  
 +/*
-+ * emulate ARMv8.2-SHA3 Advanced SIMD instructions (EOR3, BCAX, RAX1, XAR) for EL0/EL1
-+ * on CPUs lacking FEAT_SHA3 (e.g. Cortex-A78AE). Operates purely on the spilled NEON
++ * emulate ARMv8.2-SHA3 (EOR3, BCAX, RAX1, XAR) and ARMv8.2-SHA512 (SHA512H,
++ * SHA512H2, SHA512SU0, SHA512SU1) Advanced SIMD instructions for EL0/EL1
++ * on CPUs lacking them (e.g. Cortex-A78AE). Operates purely on the spilled NEON
 + * frame (restored unconditionally by Lexception_return_restore_registers on ERET).
 + */
++static inline uint64_t
++arm64_emul_ror64(uint64_t x, unsigned n)
++{
++	return (x >> n) | (x << (64u - n));
++}
++
 +static __attribute__((noinline)) bool
 +arm64_emulate_sha3_ns(arm_saved_state_t *state, arm_neon_saved_state64_t *ns64, uint32_t insn)
 +{
-+	bool is_eor3 = (insn & 0xffe08000u) == 0xce000000u;
-+	bool is_bcax = (insn & 0xffe08000u) == 0xce200000u;
-+	bool is_rax1 = (insn & 0xffe0fc00u) == 0xce608c00u;
-+	bool is_xar  = (insn & 0xffe00000u) == 0xce800000u;
-+	if (!is_eor3 && !is_bcax && !is_rax1 && !is_xar) {
++	bool is_eor3      = (insn & 0xffe08000u) == 0xce000000u;
++	bool is_bcax      = (insn & 0xffe08000u) == 0xce200000u;
++	bool is_rax1      = (insn & 0xffe0fc00u) == 0xce608c00u;
++	bool is_xar       = (insn & 0xffe00000u) == 0xce800000u;
++	bool is_sha512h   = (insn & 0xffe0fc00u) == 0xce608000u;
++	bool is_sha512h2  = (insn & 0xffe0fc00u) == 0xce608400u;
++	bool is_sha512su1 = (insn & 0xffe0fc00u) == 0xce608800u;
++	bool is_sha512su0 = (insn & 0xfffffc00u) == 0xcec08000u;
++	if (!is_eor3 && !is_bcax && !is_rax1 && !is_xar &&
++	    !is_sha512h && !is_sha512h2 && !is_sha512su1 && !is_sha512su0) {
 +		return false;
 +	}
 +
 +	unsigned rd = insn & 0x1fu;
 +	unsigned rn = (insn >> 5) & 0x1fu;
 +	unsigned rm = (insn >> 16) & 0x1fu;
++
++	if (is_sha512h || is_sha512h2 || is_sha512su1 || is_sha512su0) {
++		uint64_t wd[2], xn[2], ym[2] = {0, 0}, res[2];
++		memcpy(wd, &ns64->v.q[rd], sizeof(wd));
++		memcpy(xn, &ns64->v.q[rn], sizeof(xn));
++		if (!is_sha512su0) {
++			memcpy(ym, &ns64->v.q[rm], sizeof(ym));
++		}
++		uint64_t d0 = wd[0], d1 = wd[1], n0 = xn[0], n1 = xn[1], m0 = ym[0], m1 = ym[1];
++		__asm__ volatile("" : "+r"(d0), "+r"(d1), "+r"(n0), "+r"(n1), "+r"(m0), "+r"(m1));
++		if (is_sha512h) {
++			uint64_t s1  = arm64_emul_ror64(m1, 14) ^ arm64_emul_ror64(m1, 18) ^ arm64_emul_ror64(m1, 41);
++			uint64_t v1  = ((m1 & n0) ^ (~m1 & n1)) + s1 + d1;
++			uint64_t tmp = v1 + m0;
++			uint64_t s1b = arm64_emul_ror64(tmp, 14) ^ arm64_emul_ror64(tmp, 18) ^ arm64_emul_ror64(tmp, 41);
++			res[0] = ((tmp & m1) ^ (~tmp & n0)) + s1b + d0;
++			res[1] = v1;
++		} else if (is_sha512h2) {
++			uint64_t s0  = arm64_emul_ror64(m0, 28) ^ arm64_emul_ror64(m0, 34) ^ arm64_emul_ror64(m0, 39);
++			uint64_t v1  = ((n0 & m1) ^ (n0 & m0) ^ (m1 & m0)) + s0 + d1;
++			uint64_t s0b = arm64_emul_ror64(v1, 28) ^ arm64_emul_ror64(v1, 34) ^ arm64_emul_ror64(v1, 39);
++			res[0] = ((v1 & m0) ^ (v1 & m1) ^ (m0 & m1)) + s0b + d0;
++			res[1] = v1;
++		} else if (is_sha512su0) {
++			uint64_t s0  = arm64_emul_ror64(d1, 1) ^ arm64_emul_ror64(d1, 8) ^ (d1 >> 7);
++			uint64_t s0b = arm64_emul_ror64(n0, 1) ^ arm64_emul_ror64(n0, 8) ^ (n0 >> 7);
++			res[0] = d0 + s0;
++			res[1] = d1 + s0b;
++		} else {
++			uint64_t s1  = arm64_emul_ror64(n1, 19) ^ arm64_emul_ror64(n1, 61) ^ (n1 >> 6);
++			uint64_t s1b = arm64_emul_ror64(n0, 19) ^ arm64_emul_ror64(n0, 61) ^ (n0 >> 6);
++			res[0] = d0 + s1b + m0;
++			res[1] = d1 + s1 + m1;
++		}
++		__asm__ volatile("" : "+r"(res[0]), "+r"(res[1]));
++		memcpy(&ns64->v.q[rd], res, sizeof(res));
++		add_saved_state_pc(state, 4);
++		return true;
++	}
 +
 +	uint64_t vn[2], vm[2], va[2] = {0, 0}, res[2];
 +	memcpy(vn, &ns64->v.q[rn], sizeof(vn));
@@ -392,6 +444,12 @@ index 93be76d..1b1534b 100644
 +		add_saved_state_pc(state, 4);
 +		return true;
 +	}
++	/* FEAT_DPB2: DC CVADP Xt -> store barrier fallback */
++	if ((insn & 0xffffffe0u) == 0xd50b7d20u) {
++		__asm__ volatile("dsb ishst" ::: "memory");
++		add_saved_state_pc(state, 4);
++		return true;
++	}
 +	if (insn == 0xd500405fu || insn == 0xd500403fu) {
 +		uint32_t cpsr = get_saved_state_cpsr(state);
 +		bool z = ((cpsr >> 30) & 1u) != 0u;
@@ -414,7 +472,7 @@ index 93be76d..1b1534b 100644
  /*
   * Uncategorized exceptions are a catch-all for general execution errors.
   * ARM64_TODO: For now, we assume this is for undefined instruction exceptions.
-@@ -1252,11 +1638,30 @@ handle_uncategorized(arm_saved_state_t *state)
+@@ -1252,11 +1695,30 @@ handle_uncategorized(arm_saved_state_t *state)
  			current_thread()->machine.kpcb = NULL;
  			(void) ml_set_interrupts_enabled(interrupt_state);
  			return;
